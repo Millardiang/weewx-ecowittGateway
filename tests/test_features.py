@@ -531,3 +531,31 @@ def test_catchup_dry_run_shows_the_aligned_records(egw, sd_station, sd_card, cap
     out = capsys.readouterr().out
     assert 'align = true' in out and '3 record(s).' in out
     assert '2026-11-06 10:05' in out and '2026-11-06 10:15' in out and '2026-11-06 10:02' not in out
+
+
+
+# ------------------------------------------------ catchup into an empty database
+
+def test_catchup_into_an_empty_database(make_driver, sd_station, info_log):
+    """Everything the SD card has."""
+    records = list(make_driver(archive_interval=300, **sd_station).genStartupRecords(None))
+    assert [r['dateTime'] for r in records] == [_local('2026-11-06 10:00'), _local('2026-11-06 10:05'),
+                                               _local('2026-11-06 10:10')]
+    assert 'the database is empty: catching up from the start of what the SD card has' in info_log.text
+
+
+def test_catchup_into_an_empty_database_from_start(make_driver, sd_station, info_log):
+    station = {**sd_station, 'catchup': {**sd_station['catchup'], 'start': '2026-11-06 10:02'}}
+    records = list(make_driver(archive_interval=300, **station).genStartupRecords(None))
+    assert [r['dateTime'] for r in records] == [_local('2026-11-06 10:05'), _local('2026-11-06 10:10')]
+    assert 'the database is empty: catching up from 2026-11-06 10:02' in info_log.text
+    # start is only for an empty database: a later last record wins
+    records = list(make_driver(archive_interval=300, **station).genStartupRecords(_local('2026-11-06 10:05')))
+    assert [r['dateTime'] for r in records] == [_local('2026-11-06 10:10')]
+
+
+def test_catchup_start_that_is_not_a_date(make_driver, sd_station, info_log):
+    station = {**sd_station, 'catchup': {**sd_station['catchup'], 'start': 'last tuesday'}}
+    records = list(make_driver(archive_interval=300, **station).genStartupRecords(None))
+    assert len(records) == 3
+    assert "[[catchup]] start: 'last tuesday' is not a date" in info_log.text

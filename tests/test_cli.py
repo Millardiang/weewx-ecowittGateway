@@ -271,3 +271,46 @@ def test_sensors_early_wh40(egw, http_config, gateway, capsys):
     out = run(egw, http_config, capsys, '--sensors')
     wh40 = next(line for line in out.splitlines() if line.startswith('WH40 '))
     assert wh40.rstrip().endswith('battery: --') and 'Traceback' not in out
+
+
+
+def run_direct(egw, config, tmp_path, capsys, monkeypatch, *args):
+    """The driver file run directly (--driver-map and --service-map are only there), with config."""
+    import sys
+    config = configobj.ConfigObj(dict(config))
+    config['debug'] = '0'
+    config.filename = str(tmp_path / 'weewx.conf')
+    config.write()
+    monkeypatch.setattr(sys, 'argv', ['weewx-ecowittGateway.py', *args, f'--config={config.filename}'])
+    monkeypatch.setattr(egw.weeutil.logger, 'setup', lambda *a, **k: None)
+    egw.main()
+    return capsys.readouterr().out
+
+
+def test_service_map_from_ecowitthttpservice(egw, gateway, tmp_path, capsys, monkeypatch):
+    """The service's own section and field map (it showed the default map, whatever the settings)."""
+    config = {
+        'EcowittGateway': {'ip_address': '192.0.2.1', 'api': 'http', 'max_tries': '1', 'retry_wait': '0'},
+        'EcowittHttpService': {'ip_address': gateway.address, 'api': 'http', 'max_tries': '1', 'retry_wait': '0',
+                               'field_map_extensions': {'extraTemp17': 'ch_aisle.1.temp'}}}
+    out = run_direct(egw, config, tmp_path, capsys, monkeypatch, '--service-map')
+    assert 'field map (from [EcowittHttpService])' in out
+    assert 'extraTemp17: ch_aisle.1.temp' in out and 'extraTemp1: ch_aisle.1.temp' not in out
+
+
+def test_service_map_from_the_driver_section(egw, http_config, tmp_path, capsys, monkeypatch):
+    http_config['EcowittGateway']['field_map_extensions'] = {'extraTemp17': 'ch_aisle.1.temp'}
+    out = run_direct(egw, http_config, tmp_path, capsys, monkeypatch, '--service-map')
+    assert 'field map (from [EcowittGateway])' in out and 'extraTemp17: ch_aisle.1.temp' in out
+
+
+def test_driver_map_of_one_gateway_in_sources(egw, gateway, tmp_path, capsys, monkeypatch):
+    config = {'EcowittGateway': {
+        'api': 'http', 'max_tries': '1', 'retry_wait': '0', 'catchup': {'source': 'none'},
+        'sources': {'house': {'ip_address': gateway.address},
+                    'shed': {'ip_address': gateway.address,
+                             'field_map_extensions': {'extraTemp17': 'ch_aisle.1.temp'}}}}}
+    shed = run_direct(egw, config, tmp_path, capsys, monkeypatch, '--driver-map', '--source=shed')
+    assert 'extraTemp17: ch_aisle.1.temp' in shed
+    house = run_direct(egw, config, tmp_path, capsys, monkeypatch, '--driver-map', '--source=house')
+    assert 'extraTemp1: ch_aisle.1.temp' in house and 'extraTemp17' not in house

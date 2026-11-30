@@ -26,10 +26,15 @@ PARTICULAR PURPOSE.  See the GNU General Public License for more details.
 You should have received a copy of the GNU General Public License along with
 this program.  If not, see https://www.gnu.org/licenses/.
 
-Version: 2.1.7
+Version: 2.2.0
 
 Revision History
-    2.1.7 (unreleased)
+    2.2.0 (unreleased)
+        - catchup into an empty database with several gateways (as with one);
+          [[catchup]] start: where a catchup into an empty database starts
+        - --service-map: the service's own settings ([EcowittHttpService],
+          else [EcowittGateway]), not the default map
+    2.1.7 (25 November 2026)
         - WH57 lightning: no error logged on every poll for the '--.-'
           distance a sensor gives before its first strike
         - [[catchup]] align = true: catchup records saved at WeeWX's
@@ -208,7 +213,7 @@ log = logging.getLogger(__name__)
 
 
 DRIVER_NAME = 'EcowittGateway'
-DRIVER_VERSION = '2.1.7'
+DRIVER_VERSION = '2.2.0'
 # config section used by ecowitt_http.py; read if there is no [EcowittGateway]
 LEGACY_DRIVER_NAME = 'EcowittHttp'
 # this module, as WeeWX loads it
@@ -2823,6 +2828,14 @@ class GatewaySource:
         # combine catchup records into WeeWX's archive_interval records (one
         # gateway; several gateways' records always are, see align_history())
         self.catchup_align = weeutil.weeutil.tobool(catchup_dict.get('align', DEFAULT_CATCHUP_ALIGN))
+        # where a catchup into an empty database starts (None: everything the
+        # catchup source has)
+        self.catchup_start = None
+        if catchup_dict.get('start') not in (None, ''):
+            try:
+                self.catchup_start = parse_local_time(catchup_dict['start'])
+            except ValueError as e:
+                log.error('%s: [[catchup]] start: %s; everything the catchup source has is used', self.label, e)
         # Ecowitt.net keys: [[catchup]], or the section itself
         self.api_key = catchup_dict.get('api_key', config.get('api_key')) or None
         self.app_key = catchup_dict.get('app_key', config.get('app_key')) or None
@@ -3129,7 +3142,8 @@ class GatewaySource:
     def history(self, since_ts, archive_interval=None):
         """Archive records after since_ts from the catchup source, in unit_system.
 
-        Yields nothing if there is no catchup source. The records get the same
+        since_ts None (an empty database) is [[catchup]] start, else everything
+        the catchup source has. Yields nothing if there is no catchup source. The records get the same
         [[sensor_map]] and [[limits]] as loop packets. archive_interval
         (seconds), if given, is checked against the records' own interval, and
         a line after the catchup says how many records came from where."""
@@ -3141,6 +3155,13 @@ class GatewaySource:
                 log.info('%s: no catchup: %s', self.label, e)
             return
         where = 'the SD card' if isinstance(catchup_obj, EcowittDeviceCatchup) else 'Ecowitt.net'
+        if since_ts is None:
+            # an empty database: from [[catchup]] start, else everything
+            # (Ecowitt.net: the last 90 days)
+            since_ts = self.catchup_start
+            log.info('%s: Catchup: the database is empty: catching up from %s', self.label,
+                     timestamp_to_string(since_ts) if since_ts is not None
+                     else f'the start of what {where} has')
         sensors = self.catchup_sensors()
         count = first = last = 0
         for rec in catchup_obj.gen_history_records(start_ts=since_ts):
@@ -3713,6 +3734,18 @@ def aggregate_records(records, interval, counters=DEFAULT_COUNTERS):
     return result
 
 
+def parse_local_time(text):
+    """A timestamp from 'YYYY-MM-DD', 'YYYY-MM-DD HH:MM' or 'YYYY-MM-DDTHH:MM'
+    (local time); ValueError if text is none of them."""
+
+    for fmt in ('%Y-%m-%d %H:%M', '%Y-%m-%dT%H:%M', '%Y-%m-%d'):
+        try:
+            return int(datetime.datetime.strptime(str(text).strip(), fmt).timestamp())
+        except ValueError:
+            pass
+    raise ValueError(f"'{text}' is not a date such as 2026-11-05 or 2026-11-05 14:30")
+
+
 def device_time_to_ts(dt, now=None):
     """The timestamp of a time the gateway gives as local time with no UTC
     offset (the HTTP API's lightning 'timestamp'), read with the UTC offset in
@@ -3778,8 +3811,8 @@ def align_history(records, interval, start_ts, stop_ts, counters=DEFAULT_COUNTER
 
 def merge_history(per_source, priority, interval, start_ts, stop_ts, totals,
                   unit_system=DEFAULT_UNIT_SYSTEM):
-    """Archive records for the intervals ending after start_ts, up to stop_ts,
-    from {gateway: {end: record}}: each field from the first gateway with a
+    """Archive records for the intervals ending after start_ts (None: all of
+    them, for an empty database), up to stop_ts, from {gateway: {end: record}}: each field from the first gateway with a
     value; the counter fields from totals (a MergedTotals), which also takes
     the intervals ending at or before start_ts, so that the first record's
     rain is known and the loop packets carry on from the last record."""
@@ -3790,7 +3823,7 @@ def merge_history(per_source, priority, interval, start_ts, stop_ts, totals,
         have = {n: b[end] for n, b in per_source.items() if end in b}
         for field in totals.fields:
             totals.add_interval(field, end, {n: r.get(field) for n, r in have.items()})
-        if end <= start_ts:
+        if start_ts is not None and end <= start_ts:
             continue
         rec = {}
         for field in {f for r in have.values() for f in r} - set(GatewayMerger.NOT_MERGED):
@@ -5280,7 +5313,8 @@ class EcowittHttpDriverConfigurator(weewx.drivers.AbstractConfigurator):
         try:
             direct_http_gw = DirectEcowittDevice(options, parser, stn_dict,
                                                  archive_interval=std_archive_interval(config_dict),
-                                                 counters=counter_fields(config_dict))
+                                                 counters=counter_fields(config_dict),
+                                                 service_dict=config_dict.get('EcowittHttpService'))
         except weewx.ViolatedPrecondition as e:
             print()
             print(e)
@@ -6669,14 +6703,13 @@ class EcowittHttpDriver(weewx.drivers.AbstractDevice, EcowittCommon):
         intervals after lastgood_ts."""
 
         interval = self.std_archive_interval or 300
-        if lastgood_ts is None:
-            log.info('EcowittHttpDriver: Catchup: the database is empty, so there is nothing to catch up')
-            return
         now = time.time()
         per_source = {}
         for source in self.sources:
             try:
-                records = list(source.history(since_ts=lastgood_ts - interval))
+                # (an empty database: each gateway's [[catchup]] start, else
+                # everything, see GatewaySource.history())
+                records = list(source.history(since_ts=None if lastgood_ts is None else lastgood_ts - interval))
             except (DeviceIOError, OSError, InvalidApiResponseError) as e:
                 log.error('%s: genArchiveRecords: History access error: %s', source.label, e)
                 continue
@@ -10360,6 +10393,8 @@ class DirectEcowittDevice:
                                              f'section, the driver uses one gateway')
         # the cumulative fields merged as totals, with several gateways
         self.counters = kwargs.get('counters')
+        # [EcowittHttpService], which the service reads before [EcowittGateway]
+        self.service_dict = kwargs.get('service_dict')
         # save the WeeWX station dict (the chosen gateway's, with several)
         self.stn_dict = stn_dict
         self.unit_system = DEFAULT_UNIT_SYSTEM
@@ -11649,12 +11684,7 @@ class DirectEcowittDevice:
     def parse_since(text):
         """A timestamp from 'YYYY-MM-DD', 'YYYY-MM-DD HH:MM' or 'YYYY-MM-DDTHH:MM' (local time)."""
 
-        for fmt in ('%Y-%m-%d %H:%M', '%Y-%m-%dT%H:%M', '%Y-%m-%d'):
-            try:
-                return int(datetime.datetime.strptime(str(text).strip(), fmt).timestamp())
-            except ValueError:
-                pass
-        raise ValueError(f"'{text}' is not a date such as 2026-11-05 or 2026-11-05 14:30")
+        return parse_local_time(text)
 
     def catchup_dry_run(self):
         """Display the records a catchup would save after --since, without saving them.
@@ -12450,10 +12480,10 @@ class DirectEcowittDevice:
     def display_service_field_map(self):
         """Display the Ecowitt HTTP driver service field map that would be used.
 
-        By default, the default field map is used by the service; however, the
-        user may alter the field map used by the service via the [EcowittGateway]
-        stanza. This method displays the actual field map that would be used by
-        the service.
+        The service reads [EcowittHttpService] if there is one, else
+        [EcowittGateway] (with [[sources]], the --source gateway's settings),
+        including [[field_map]] and [[field_map_extensions]]. --ip-address
+        overrides the section's address.
         """
 
         # this may take a moment to set up so inform the user
@@ -12471,12 +12501,15 @@ class DirectEcowittDevice:
             'Simulator': {
                 'driver': 'weewx.drivers.simulator',
                 'mode': 'simulator'},
-            DRIVER_NAME: {},
             'Engine': {
                 'Services': {
                     'archive_services': f'{MODULE}.EcowittHttpService',
                     'report_services': 'weewx.engine.StdPrint'}}}
-        config[DRIVER_NAME]['ip_address'] = self.ip_address
+        section = '[EcowittHttpService]' if self.service_dict else f'[{DRIVER_NAME}]'
+        service_config = dict(self.service_dict or self.stn_dict)
+        if getattr(self.namespace, 'ip_address', None) or not service_config.get('ip_address'):
+            service_config['ip_address'] = self.ip_address
+        config['EcowittHttpService'] = service_config
         engine = None
         try:
             engine = weewx.engine.StdEngine(config)
@@ -12495,7 +12528,7 @@ class DirectEcowittDevice:
                     http_svc = svc
             if http_svc is not None:
                 print()
-                print('Ecowitt HTTP driver service actual field map:')
+                print(f'Ecowitt HTTP driver service actual field map (from {section}):')
                 print('(format is WeeWX field name: service field name)')
                 print()
                 # obtain a list of naturally sorted dict keys so that, for example,
@@ -13055,7 +13088,8 @@ def main():
     try:
         direct_device = DirectEcowittDevice(namespace, parser, stn_config_dict,
                                             archive_interval=std_archive_interval(config_dict),
-                                            counters=counter_fields(config_dict))
+                                            counters=counter_fields(config_dict),
+                                            service_dict=config_dict.get('EcowittHttpService'))
     except weewx.ViolatedPrecondition as e:
         print(e)
         sys.exit(1)

@@ -4,8 +4,32 @@ CHANGELOG
 All notable changes to weewx-ecowittGateway are recorded here. Versions follow Semantic Versioning
 (https://semver.org/).
 
-[2.1.7] – unreleased
+[2.2.0] – unreleased
 ====================
+
+Added
+-----
+
+- Catchup into an empty database. With several gateways ([[sources]]) the catchup gave up with
+  Catchup: the database is empty, so there is nothing to catch up. Now, as with one gateway, it
+  imports everything the catchup source has (every SD card history file, or 90 days from
+  Ecowitt.net), so a station's history goes into a new WeeWX database. New start in [[catchup]]
+  (2025-01-01, 2025-01-01 14:30): where a catchup into an empty database starts. It isn't used once
+  the database has records. The log says where the catchup started.
+- README: how to keep sensors paired to different gateways in fields of their own (each gateway's
+  [[[[field_map_extensions]]]] in [[sources]]), and how to run the driver and the service together,
+  each with its own gateway ([EcowittHttpService], which the service reads before [EcowittGateway]).
+  Both already worked, but neither was documented.
+
+Fixed
+-----
+
+- --service-map (the driver file run directly) showed the default field map whatever the settings.
+  It now shows the map the service would use, from [EcowittHttpService] if there is one, else
+  [EcowittGateway] (with [[sources]], the --source gateway's), and says which.
+
+[2.1.7] – 25 November 2026
+==========================
 
 Added
 -----

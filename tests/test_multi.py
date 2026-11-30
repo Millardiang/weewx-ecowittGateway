@@ -401,12 +401,13 @@ def test_merged_catchup(make_driver, two):
                      'inTemp': 21.0, 't_rainyear': 100.0 + 0.5 * n} for n in range(3)]}
     for source in drv.sources:
         source.history = lambda since_ts, archive_interval=None, n=source.name: iter(
-            r for r in hist[n] if r['dateTime'] > since_ts)
+            r for r in hist[n] if since_ts is None or r['dateTime'] > since_ts)
     records = list(drv.genArchiveRecords(base + 300))
     assert [r['dateTime'] - base for r in records] == [600]
     assert records[0]['interval'] == 5 and records[0]['outTemp'] == 10.0 and records[0]['inTemp'] == 21.0
     assert records[0]['t_rainyear'] == pytest.approx(451.0)    # gw1's 1-minute records, the last of the 5
-    assert list(drv.genArchiveRecords(None)) == []             # an empty database: nothing to catch up
+    # an empty database: everything the gateways have
+    assert [r['dateTime'] - base for r in drv.genArchiveRecords(None)] == [0, 300, 600]
 
 
 def test_merged_catchup_from_two_sd_cards(make_driver, two):
@@ -569,3 +570,67 @@ def test_direct_command_line_unknown_source(egw, cli_config, capsys, monkeypatch
     with pytest.raises(SystemExit):
         egw.main()
     assert 'no such gateway' in capsys.readouterr().out
+
+
+# -- sensors paired to different gateways, kept apart (feature request, 2026-11-29) ---------------
+
+def test_each_gateways_own_field_map_keeps_its_sensors_apart(make_driver, two):
+    """Two gateways with a WN31 on channel 1 each: gw2's goes to extraTemp17 with its own
+    [[field_map_extensions]], and never fills extraTemp1, even when gw1's channel 1 goes away."""
+    g1, g2 = two
+    next(c for c in g2.responses['get_livedata_info']['ch_aisle'] if c['channel'] == '1')['temp'] = '5.0'
+    config = multi_config(two)
+    config['sources']['gw2']['field_map_extensions'] = {'extraTemp17': 'ch_aisle.1.temp'}
+    drv = make_driver(archive_interval=300, **config)
+    gen = drv.genLoopPackets()
+    packet = packets_until(gen, both_online)
+    assert packet['extraTemp1'] == 19.8 and packet['extraTemp17'] == 5.0
+    g1.responses['get_livedata_info']['ch_aisle'] = [c for c in g1.responses['get_livedata_info']['ch_aisle']
+                                                      if c['channel'] != '1']
+    packet = packets_until(gen, lambda p: both_online(p) and p.get('extraTemp1') is None)
+    assert packet['extraTemp17'] == 5.0
+
+
+def test_driver_and_service_read_their_own_sections(egw, make_driver, two):
+    """[EcowittGateway] for the driver's gateway, [EcowittHttpService] for the service's: the service
+    adds the fields the driver's packet hasn't got."""
+    g1, g2 = two
+    next(c for c in g2.responses['get_livedata_info']['ch_aisle'] if c['channel'] == '1')['temp'] = '5.0'
+    base = {k: v for k, v in multi_config(two).items() if k != 'sources'}
+    drv = make_driver(archive_interval=300, ip_address=g1.address, **base)
+    svc = egw.EcowittHttpService(FakeEngine(), {
+        'EcowittGateway': {'ip_address': g1.address, **base},
+        'EcowittHttpService': {'ip_address': g2.address, **base,
+                               'field_map': {'extraTemp17': 'ch_aisle.1.temp', 'inTemp': 'wh25.intemp'}}})
+    try:
+        assert drv.source.ip_address == g1.address and svc.ip_address == g2.address
+        packet = next_packet(drv.genLoopPackets())
+        deadline = time.time() + 10
+        while svc.source.queue.empty():
+            assert time.time() < deadline
+            time.sleep(0.1)
+        svc.new_loop_packet(types.SimpleNamespace(packet=packet))
+        assert packet['extraTemp1'] == 19.8 and packet['extraTemp17'] == pytest.approx(5.0)
+        assert packet['inTemp'] != 25.0                     # the driver's gateway's, not the service's
+    finally:
+        svc.shutDown()
+
+
+def test_merged_catchup_into_an_empty_database(make_driver, two, info_log):
+    """Everything on both SD cards (2026-11-29 feature request: import a station's history into a new
+    database), or from [[catchup]] start."""
+    g1, g2 = two
+    with open(os.path.join(FIXTURES, 'sd_202611A.csv'), encoding='utf-8') as f:
+        text = f.read()
+    g1.files['202611A.csv'] = text
+    g2.files['202611A.csv'] = text
+    config = multi_config(two, catchup={'source': 'device', 'retries': '1'})
+    config['sources']['gw1']['catchup'] = {'file_port': str(g1.port)}
+    config['sources']['gw2']['catchup'] = {'file_port': str(g2.port)}
+    start = int(time.mktime(time.strptime('2026-11-06 10:00', '%Y-%m-%d %H:%M')))
+    records = list(make_driver(archive_interval=300, **config).genArchiveRecords(None))
+    assert [r['dateTime'] - start for r in records] == [0, 300, 600]
+    assert 'the database is empty: catching up from the start of what the SD card has' in info_log.text
+    config['catchup']['start'] = '2026-11-06 10:02'
+    records = list(make_driver(archive_interval=300, **config).genArchiveRecords(None))
+    assert [r['dateTime'] - start for r in records] == [300, 600]

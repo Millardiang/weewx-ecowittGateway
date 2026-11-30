@@ -313,19 +313,19 @@
 "lines": 4
 },
 "--service-map": {
-"digest": "a506702c4d3199f5",
+"digest": "e36e430650868ac1",
 "lines": 377
 },
 "--service-map [down]": {
-"digest": "a506702c4d3199f5",
+"digest": "e36e430650868ac1",
 "lines": 377
 },
 "--service-map [null]": {
-"digest": "a506702c4d3199f5",
+"digest": "e36e430650868ac1",
 "lines": 377
 },
 "--service-map [sparse]": {
-"digest": "a506702c4d3199f5",
+"digest": "e36e430650868ac1",
 "lines": 377
 },
 "--sources": {
@@ -365,19 +365,19 @@
 "lines": 5
 },
 "--version": {
-"digest": "a4452b732b8a34fe",
+"digest": "0d783ac7c1e53a29",
 "lines": 1
 },
 "--version [down]": {
-"digest": "a4452b732b8a34fe",
+"digest": "0d783ac7c1e53a29",
 "lines": 1
 },
 "--version [null]": {
-"digest": "a4452b732b8a34fe",
+"digest": "0d783ac7c1e53a29",
 "lines": 1
 },
 "--version [sparse]": {
-"digest": "a4452b732b8a34fe",
+"digest": "0d783ac7c1e53a29",
 "lines": 1
 },
 "--weewx-fields": {

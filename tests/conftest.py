@@ -12,6 +12,7 @@ by the same tests. FakeGw1000 answers the GW1000's binary TCP API with the same 
 """
 
 import copy
+import errno
 import importlib
 import json
 import logging
@@ -43,7 +44,8 @@ egw_module = importlib.import_module('user.weewx-ecowittGateway')
 # The tests' devices are at 127.0.0.1 with the TCP API on its default port,
 # 45000, inside Linux's source port range, and each live data read asks it for
 # the lightning time, so a full run met this now and then. Such a connection is
-# refused here, as it would be with no self-connect.
+# refused here, with the error and so the log line of a refused connection (the
+# snapshot test's digests include log lines).
 _create_connection = socket.create_connection
 
 
@@ -52,7 +54,8 @@ def _no_self_connect(address, *args, **kwargs):
     try:
         if sock.getsockname()[:2] == sock.getpeername()[:2]:
             sock.close()
-            raise ConnectionRefusedError(f'connection to {address} connected to itself')
+            # the same error, and so the same log line, as a refused connection
+            raise ConnectionRefusedError(errno.ECONNREFUSED, os.strerror(errno.ECONNREFUSED))
     except OSError:
         sock.close()
         raise

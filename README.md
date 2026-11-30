@@ -1,6 +1,6 @@
 # weewx-ecowittGateway
 
-**Version:** 2.1.7 · WeeWX driver and service for Ecowitt gateways and consoles
+**Version:** 2.2.0 · WeeWX driver and service for Ecowitt gateways and consoles
 (local HTTP API, or the TCP API for the GW1000)
 
 weewx-ecowittGateway is built on Gary Roderick's Ecowitt local HTTP API driver (`ecowitt_http.py`
@@ -50,17 +50,17 @@ Vagrant or Ansible. The summary follows.
 
     For WeeWX package installs:
 
-        weectl extension install weewx-ecowittGateway-2.1.7.zip
+        weectl extension install weewx-ecowittGateway-2.2.0.zip
 
     For WeeWX *pip* installs the Python virtual environment must be activated before the extension is installed:
 
         source ~/weewx-venv/bin/activate
-        weectl extension install weewx-ecowittGateway-2.1.7.zip
+        weectl extension install weewx-ecowittGateway-2.2.0.zip
 
     For WeeWX installs from *git* the Python virtual environment must be activated before the extension is installed:
 
         source ~/weewx-venv/bin/activate
-        python3 ~/weewx/src/weectl.py extension install weewx-ecowittGateway-2.1.7.zip
+        python3 ~/weewx/src/weectl.py extension install weewx-ecowittGateway-2.2.0.zip
 
     The installer asks for the device IP address (and checks it), whether to use the device as the
     station driver or as a service, which rain gauge WeeWX `rain` comes from, and the optional
@@ -297,6 +297,7 @@ When WeeWX starts it can fetch missed data from the device's SD card or from Eco
             api_key = ...            # Ecowitt.net API key, for net
             app_key = ...            # Ecowitt.net application key, for net
             align = false            # true: saved at WeeWX's archive_interval times
+            start = 2025-01-01       # an empty database: catch up from this date (default: everything)
 
 `either` tries the SD card first, then Ecowitt.net. The SD card's history files are read from port 81
 of the device (`file_port` in `[[catchup]]` changes that, for a device behind port forwarding).
@@ -322,6 +323,16 @@ Each archive interval's records are then combined into one record at the end of 
 are combined (averages, the highest gust and rain rate, the last rain total); records logged less
 often leave gaps, and a warning says so. The interval in progress when WeeWX starts is left to the
 live data. With several gateways (`[[sources]]`) the records are always aligned.
+
+**A new database.** With an empty database the catchup imports everything the catchup source has:
+every history file on the SD card, or the last 90 days from Ecowitt.net. That way the history of a
+station that was running before WeeWX goes into the new database. To start from a given date or time
+instead, set `start` (local time, `2025-01-01` or `2025-01-01 14:30`). `start` is only used while the
+database is empty; after that, catchup carries on from the last record as usual. A first catchup from
+a year of SD card files can take a while, and WeeWX starts producing records once it has finished.
+The log says where it started:
+
+    Catchup: the database is empty: catching up from the start of what the SD card has
 
 To see what a catchup would fetch, without saving anything:
 
@@ -616,8 +627,58 @@ keep producing archive records.
 combined into `archive_interval` records: averages for most fields, the maximum for gusts and rain
 rates, vector averages for wind directions and the latest value for totals. The records of all the
 gateways are then merged by the same priorities as loop packets, and the totals are merged as above,
-so the rain WeeWX works out is counted once and the loop packets carry on from the last record. If
-the database is empty, there's no catchup.
+so the rain WeeWX works out is counted once and the loop packets carry on from the last record. With
+an empty database, each gateway's whole history (or its history from `[[catchup]] start`) is merged
+the same way (see [Catchup](#catchup)).
+
+**Sensors paired to different gateways.** A gateway can take only so many sensors of a kind (eight
+WN31s, say), and some sensors can't be paired to the same gateway at once. With two gateways, each
+with its own sensors, give the second gateway's sensors other fields with its own
+`[[[[field_map_extensions]]]]`, so that they don't share the first gateway's fields:
+
+    [EcowittGateway]
+        [[sources]]
+            [[[house]]]
+                ip_address = 192.168.1.100          # WN31s on channels 1 to 8: extraTemp1 to extraTemp8
+            [[[shed]]]
+                ip_address = 192.168.1.101
+                [[[[field_map_extensions]]]]        # its WN31s on channels 1 and 2
+                    extraTemp17 = ch_aisle.1.temp
+                    extraHumid9 = ch_aisle.1.humidity
+                    extraTemp18 = ch_aisle.2.temp
+                    extraHumid10 = ch_aisle.2.humidity
+
+A reading given another field in `[[field_map_extensions]]` leaves its default field: the shed's
+channel 1 is `extraTemp17` only, and never fills `extraTemp1`, even when the house gateway's channel
+1 has no reading. Pick fields the default map doesn't use: `extraTemp9` to `extraTemp16` are the
+WN34s', so the free ones start at `extraTemp17` and `extraHumid9`. Fields that aren't in the database
+schema need adding to it (see
+[Fields, the database and [Accumulator]](#fields-the-database-and-accumulator)). Run directly, the
+driver file shows a gateway's field map with your changes (`--driver-map --source=shed`), and the
+service's (`--service-map`); `--default-map` lists the names of every reading.
+
+**The driver and the service together.** The service can also read a different gateway from the
+driver's, without `[[sources]]`: it reads `[EcowittHttpService]` if there is one, and
+`[EcowittGateway]` only if there isn't. It then adds the fields the driver's loop packet hasn't got.
+Give it a `[[field_map]]` or `[[field_map_extensions]]` of its own as above, so that its sensors go
+to fields of their own:
+
+    [Station]
+        station_type = EcowittGateway
+    [EcowittGateway]
+        driver = user.weewx-ecowittGateway
+        ip_address = 192.168.1.100
+    [EcowittHttpService]
+        ip_address = 192.168.1.101
+        [[field_map_extensions]]
+            extraTemp17 = ch_aisle.1.temp
+    [Engine]
+        [[Services]]
+            data_services = user.weewx-ecowittGateway.EcowittHttpService
+
+`[[sources]]` is the better choice for two gateways: it merges their catchups and rain totals, and
+carries on with the other gateway when one stops answering. The service only adds live readings and
+has no catchup.
 
 **Fields.** `gateway_online` is `1` while any gateway is answering; `gateway_online_<name>` is `1`
 while that gateway has answered within `max_age` seconds, otherwise `0`.
@@ -660,7 +721,7 @@ Every installer question can be answered with an `ECOWITT_*` environment variabl
 be scripted (for example in a Vagrant or Ansible provisioner):
 
     sudo ECOWITT_NO_PROMPT=yes ECOWITT_IP_ADDRESS=192.168.1.100 ECOWITT_MODE=driver \
-        weectl extension install --yes weewx-ecowittGateway-2.1.7.zip
+        weectl extension install --yes weewx-ecowittGateway-2.2.0.zip
 
 Questions without a variable take their default (the existing setting where there is one), and the
 installer prints each answer and where it came from. A variable with a value the installer cannot

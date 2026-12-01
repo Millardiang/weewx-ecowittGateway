@@ -34,6 +34,9 @@ Revision History
           [[catchup]] start: where a catchup into an empty database starts
         - --service-map: the service's own settings ([EcowittHttpService],
           else [EcowittGateway]), not the default map
+        - a failed Ecowitt.net catchup no longer ends WeeWX (issue #28);
+          40012 (MAC address unknown): the account's device list is used;
+          [[catchup]] mac
     2.1.7 (25 November 2026)
         - WH57 lightning: no error logged on every poll for the '--.-'
           distance a sensor gives before its first strike
@@ -793,7 +796,32 @@ class InvalidApiResponseError(Exception):
 
 
 class ApiResponseError(Exception):
-    """Exception raised when an API response error code is received."""
+    """Exception raised when an API response error code is received; code is
+    the Ecowitt.net result code."""
+
+    def __init__(self, msg, code=None):
+        super().__init__(msg)
+        self.code = code
+
+
+def api_error_code(e):
+    """The Ecowitt.net result code behind an exception, or None."""
+
+    while e is not None:
+        if isinstance(e, ApiResponseError):
+            return e.code
+        e = e.__cause__
+    return None
+
+
+def normalize_mac(text):
+    """'aa-bb-cc-dd-ee-ff', 'AABBCCDDEEFF' ... as 'AA:BB:CC:DD:EE:FF'; ValueError
+    if text isn't a MAC address."""
+
+    digits = re.sub(r'[^0-9A-Fa-f]', '', str(text))
+    if len(digits) != 12 or re.sub(r'[\s:.-]', '', str(text)) != digits:
+        raise ValueError(f"'{text}' is not a MAC address such as AA:BB:CC:DD:EE:FF")
+    return ':'.join(digits[i:i + 2] for i in range(0, 12, 2)).upper()
 
 
 # ============================================================================
@@ -2828,6 +2856,14 @@ class GatewaySource:
         # combine catchup records into WeeWX's archive_interval records (one
         # gateway; several gateways' records always are, see align_history())
         self.catchup_align = weeutil.weeutil.tobool(catchup_dict.get('align', DEFAULT_CATCHUP_ALIGN))
+        # the MAC address Ecowitt.net has for the device, if it isn't the one
+        # the gateway gives (None: the gateway's), see history_request()
+        self.catchup_mac = None
+        if catchup_dict.get('mac') not in (None, ''):
+            try:
+                self.catchup_mac = normalize_mac(catchup_dict['mac'])
+            except ValueError as e:
+                log.error("%s: [[catchup]] mac: %s; the gateway's MAC address is used", self.label, e)
         # where a catchup into an empty database starts (None: everything the
         # catchup source has)
         self.catchup_start = None
@@ -3106,7 +3142,7 @@ class GatewaySource:
         def net():
             return EcowittNetCatchup(api_key=self.api_key,
                                      app_key=self.app_key,
-                                     mac=self.mac_address,
+                                     mac=self.catchup_mac or self.mac_address,
                                      driver_debug=self.driver_debug)
 
         def device():
@@ -5512,6 +5548,13 @@ class EcowittNetCatchup(Catchup):
             # could not obtain the device MAC address, raise a
             # CatchupObjectError with a suitable error message
             raise CatchupObjectError('Device MAC address not found')
+        if self.mac:
+            try:
+                self.mac = normalize_mac(self.mac)
+            except ValueError:
+                pass
+        # whether the account's devices have been looked at for a 40012 error
+        self.mac_checked = False
 
     @property
     def name(self):
@@ -5604,7 +5647,7 @@ class EcowittNetCatchup(Catchup):
             # failed or the data invalid. So wrap in a try .. except to catch
             # and handle any exceptions.
             try:
-                day_data = self.request(command_str='history', data=data, headers=None)
+                day_data = self.history_request(data)
             except (socket.timeout, urllib.error.URLError, InvalidApiResponseError) as e:
                 # A technical comms error was encountered or the response
                 # received contains invalid data, either way we cannot
@@ -5629,6 +5672,61 @@ class EcowittNetCatchup(Catchup):
                         rec.update(parsed_day_data[ts])
                         # yield the archive-like record
                         yield rec
+
+    def history_request(self, data):
+        """A history request. If Ecowitt.net doesn't know the MAC address for
+        this account (40012: the gateway's MAC isn't the one Ecowitt.net has,
+        eg the Ethernet MAC rather than the WiFi one, issue #28), the account's
+        devices are listed once: with only one, its MAC is used, and the log
+        says so; otherwise the log lists them, for [[catchup]] mac."""
+
+        try:
+            return self.request(command_str='history', data=data, headers=None)
+        except InvalidApiResponseError as e:
+            if api_error_code(e) != 40012 or self.mac_checked:
+                raise
+            self.mac_checked = True
+            devices = self.account_devices()
+            if devices is None:
+                log.error('Ecowitt.net does not know MAC address %s for this account (40012), and its '
+                          'list of devices could not be read. Set [[catchup]] mac to the MAC address '
+                          'Ecowitt.net shows for the device.', self.mac)
+                raise
+            macs = sorted({mac for _, mac, _ in devices})
+            if len(macs) == 1 and macs[0] != self.mac:
+                name = next(n for n, mac, _ in devices if mac == macs[0])
+                log.warning("Ecowitt.net does not know MAC address %s for this account (40012); its "
+                            "only device, '%s', is %s, so that is used. To use it without this step, set "
+                            "[[catchup]] mac = %s", self.mac, name, macs[0], macs[0])
+                self.mac = data['mac'] = macs[0]
+                return self.request(command_str='history', data=data, headers=None)
+            log.error('Ecowitt.net does not know MAC address %s for this account (40012). Its devices: '
+                      '%s. Set [[catchup]] mac to the right one.', self.mac,
+                      '; '.join(f"'{n}' {mac} {model}".rstrip() for n, mac, model in devices) or 'none')
+            raise
+
+    def account_devices(self):
+        """[(name, MAC address, model)] of the devices on the Ecowitt.net
+        account, or None if the list can't be read."""
+
+        try:
+            response = self.request(command_str='list', max_tries=1,
+                                    data={'application_key': self.app_key, 'api_key': self.api_key,
+                                          'page': 1, 'limit': 100})
+        except (OSError, InvalidApiResponseError) as e:
+            log.error('Ecowitt.net: could not list the devices on the account: %s', e)
+            return None
+        data = response.get('data') if isinstance(response, dict) else None
+        items = data.get('list') if isinstance(data, dict) else data
+        devices = []
+        for item in items if isinstance(items, list) else ():
+            if isinstance(item, dict) and item.get('mac'):
+                try:
+                    mac = normalize_mac(item['mac'])
+                except ValueError:
+                    continue
+                devices.append((str(item.get('name', '')), mac, str(item.get('stationtype', ''))))
+        return devices
 
     def request(self, command_str, data=None, headers=None, max_tries=3):
         """Send a HTTP request to the Ecowitt.net API and return the response.
@@ -5695,7 +5793,10 @@ class EcowittNetCatchup(Catchup):
                     # the next attempt.
                     log.error('Invalid Ecowitt.net API response on attempt %d' % (attempt + 1))
                     log.error('   **** %s' % e)
-                    if attempt < max_tries - 1:
+                    # a 400xx code (a key or the MAC address Ecowitt.net doesn't
+                    # know) is the same on every attempt; -1 is 'busy'
+                    permanent = isinstance(e, ApiResponseError) and isinstance(e.code, int) and e.code >= 40000
+                    if attempt < max_tries - 1 and not permanent:
                         continue
                     else:
                         raise InvalidApiResponseError(e) from e
@@ -5734,7 +5835,7 @@ class EcowittNetCatchup(Catchup):
                 # exception with a suitable error message
                 code = json_resp.get('code', 'no code')
                 raise ApiResponseError(f"Received API response error code "
-                                       f"'{code}': {self.api_result_codes.get(code)}")
+                                       f"'{code}': {self.api_result_codes.get(code)}", code=code)
         else:
             # response is None or zero length, raise an InvalidApiResponseError
             # exception
@@ -6689,8 +6790,12 @@ class EcowittHttpDriver(weewx.drivers.AbstractDevice, EcowittCommon):
                     log.info('genArchiveRecords: Yielding archive '
                              'record %s' % timestamp_to_string(rec['dateTime']))
                 yield rec
-        except DeviceIOError as e:
+        except (DeviceIOError, OSError, InvalidApiResponseError) as e:
+            # (Ecowitt.net unreachable, or an error such as 40012 for a MAC
+            # address it doesn't know: WeeWX ended, issue #28) the catchup
+            # stops; live data carries on
             log.error('genArchiveRecords: History access error: %s', e)
+            log.error('genArchiveRecords: Catchup stopped; WeeWX carries on with live data')
 
     def gen_merged_archive_records(self, lastgood_ts):
         """Catchup with several gateways.

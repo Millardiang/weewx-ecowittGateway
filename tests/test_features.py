@@ -3,8 +3,10 @@ checks and the sensor map, --sd-files, --catchup-dry-run, and rain in service mo
 
 import argparse
 import datetime
+import json
 import os
 import time
+import urllib.error
 
 import pytest
 import weewx
@@ -559,3 +561,107 @@ def test_catchup_start_that_is_not_a_date(make_driver, sd_station, info_log):
     records = list(make_driver(archive_interval=300, **station).genStartupRecords(None))
     assert len(records) == 3
     assert "[[catchup]] start: 'last tuesday' is not a date" in info_log.text
+
+
+# ------------------------------------- Ecowitt.net doesn't know the MAC address (issue #28)
+
+ERROR_40012 = {'code': 40012, 'msg': 'Illegal MAC/IMEI Parameter'}
+
+
+def fake_net(egw, monkeypatch, macs_known, account):
+    """Ecowitt.net: history answers 40012 for a MAC not in macs_known; list gives account."""
+    calls = []
+
+    def request(self, command_str, data=None, headers=None, max_tries=3):
+        calls.append((command_str, dict(data or {})))
+        if command_str == 'list':
+            if isinstance(account, Exception):
+                raise account
+            return {'code': 0, 'msg': 'success', 'data': {'total': len(account), 'list': account}}
+        if data['mac'] not in macs_known:
+            raise egw.InvalidApiResponseError('40012') from egw.ApiResponseError('40012', code=40012)
+        now = int(time.time()) // 300 * 300
+        return net_day([now - 600, now - 300])
+    monkeypatch.setattr(egw.EcowittNetCatchup, 'request', request)
+    return calls
+
+
+NET = {'source': 'net', 'api_key': 'key', 'app_key': 'app'}
+
+
+def test_net_catchup_uses_the_accounts_only_device(egw, make_driver, station, monkeypatch, info_log):
+    """Gert: after a new router Ecowitt.net answered 40012 for the gateway's MAC address. With one
+    device on the account, its MAC is used, and the log says so."""
+    calls = fake_net(egw, monkeypatch, {'11:22:33:44:55:66'},
+                     [{'name': 'Home', 'mac': '11:22:33:44:55:66', 'stationtype': 'GW2000A_V3.3.3'}])
+    records = list(make_driver(**{**station, 'catchup': NET}).genStartupRecords(int(time.time()) - 1000))
+    assert len(records) == 2
+    assert [c[0] for c in calls][:3] == ['history', 'list', 'history']
+    assert calls[2][1]['mac'] == '11:22:33:44:55:66'
+    assert "its only device, 'Home', is 11:22:33:44:55:66" in info_log.text
+    assert 'mac = 11:22:33:44:55:66' in info_log.text
+
+
+def test_net_catchup_with_several_devices_lists_them(egw, make_driver, station, monkeypatch, info_log):
+    """Which of several is meant can't be told: the log lists them, the catchup stops, and WeeWX
+    carries on (it ended with InvalidApiResponseError)."""
+    fake_net(egw, monkeypatch, set(), [{'name': 'Home', 'mac': '11:22:33:44:55:66'},
+                                       {'name': 'Shed', 'mac': '11-22-33-44-55-77'}])
+    records = list(make_driver(**{**station, 'catchup': NET}).genStartupRecords(int(time.time()) - 1000))
+    assert records == []
+    assert "'Home' 11:22:33:44:55:66; 'Shed' 11:22:33:44:55:77" in info_log.text
+    assert 'Catchup stopped; WeeWX carries on with live data' in info_log.text
+
+
+def test_net_catchup_when_the_device_list_fails(egw, make_driver, station, monkeypatch, info_log):
+    fake_net(egw, monkeypatch, set(), egw.InvalidApiResponseError('busy'))
+    assert list(make_driver(**{**station, 'catchup': NET}).genStartupRecords(int(time.time()) - 1000)) == []
+    assert 'Set [[catchup]] mac to the MAC address Ecowitt.net shows' in info_log.text
+
+
+@pytest.mark.parametrize('setting', ['11:22:33:44:55:66', '11-22-33-44-55-66', '112233445566'])
+def test_catchup_mac_setting(egw, make_driver, station, monkeypatch, setting):
+    calls = fake_net(egw, monkeypatch, {'11:22:33:44:55:66'}, [])
+    records = list(make_driver(**{**station, 'catchup': {**NET, 'mac': setting}}).genStartupRecords(
+        int(time.time()) - 1000))
+    assert len(records) == 2 and {c[0] for c in calls} == {'history'}
+
+
+def test_catchup_mac_setting_that_is_not_a_mac(egw, make_driver, station, monkeypatch, info_log):
+    calls = fake_net(egw, monkeypatch, {'AA:BB:CC:DD:EE:FF'}, [])
+    records = list(make_driver(**{**station, 'catchup': {**NET, 'mac': 'gateway'}}).genStartupRecords(
+        int(time.time()) - 1000))
+    assert len(records) == 2 and calls[-1][1]['mac'] == 'AA:BB:CC:DD:EE:FF'
+    assert "[[catchup]] mac: 'gateway' is not a MAC address" in info_log.text
+
+
+def test_net_catchup_unreachable_does_not_end_weewx(egw, make_driver, station, monkeypatch, info_log):
+    def request(self, command_str, data=None, headers=None, max_tries=3):
+        raise urllib.error.URLError('Temporary failure in name resolution')
+    monkeypatch.setattr(egw.EcowittNetCatchup, 'request', request)
+    assert list(make_driver(**{**station, 'catchup': NET}).genStartupRecords(int(time.time()) - 1000)) == []
+    assert 'Catchup stopped' in info_log.text
+
+
+def test_permanent_api_error_is_not_retried(egw, monkeypatch):
+    """A 400xx code is the same on every attempt; -1 ('busy') is tried again."""
+    for code, attempts in ((40012, 1), (-1, 3)):
+        tries = []
+
+        class Response:
+            headers = type('H', (), {'get_content_charset': staticmethod(lambda: 'utf-8')})()
+
+            def __enter__(self):
+                tries.append(1)
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return json.dumps({'code': code, 'msg': 'x'}).encode()
+        monkeypatch.setattr(egw.urllib.request, 'urlopen', lambda req: Response())
+        net = egw.EcowittNetCatchup(api_key='k', app_key='a', mac='AA:BB:CC:DD:EE:FF')
+        with pytest.raises(egw.InvalidApiResponseError) as e:
+            net.request('history', {'mac': 'AA:BB:CC:DD:EE:FF'})
+        assert len(tries) == attempts and egw.api_error_code(e.value) == code

@@ -298,6 +298,7 @@ When WeeWX starts it can fetch missed data from the device's SD card or from Eco
             app_key = ...            # Ecowitt.net application key, for net
             align = false            # true: saved at WeeWX's archive_interval times
             start = 2025-01-01       # an empty database: catch up from this date (default: everything)
+            mac = AA:BB:CC:DD:EE:FF  # net: the MAC address Ecowitt.net has (default: the gateway's)
 
 `either` tries the SD card first, then Ecowitt.net. The SD card's history files are read from port 81
 of the device (`file_port` in `[[catchup]]` changes that, for a device behind port forwarding).
@@ -323,6 +324,14 @@ Each archive interval's records are then combined into one record at the end of 
 are combined (averages, the highest gust and rain rate, the last rain total); records logged less
 often leave gaps, and a warning says so. The interval in progress when WeeWX starts is left to the
 live data. With several gateways (`[[sources]]`) the records are always aligned.
+
+**Ecowitt.net and the MAC address.** Ecowitt.net finds the device by its MAC address, which the
+driver asks the gateway for. A gateway with Ethernet and WiFi (GW2000, GW3000) has a MAC address for
+each, and if it gives the other one (after a new router, say), Ecowitt.net answers
+`40012: Illegal MAC/IMEI Parameter`. The driver then looks at the devices on the account: with only
+one, it uses that device's MAC address and the log says so; with more, the log lists them. Set `mac`
+in `[[catchup]]` to the one Ecowitt.net shows for the device (its device page on ecowitt.net, or the
+log). A catchup that fails is logged and stops; WeeWX carries on with live data.
 
 **A new database.** With an empty database the catchup imports everything the catchup source has:
 every history file on the SD card, or the last 90 days from Ecowitt.net. That way the history of a

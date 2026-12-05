@@ -563,6 +563,64 @@ def test_catchup_start_that_is_not_a_date(make_driver, sd_station, info_log):
     assert "[[catchup]] start: 'last tuesday' is not a date" in info_log.text
 
 
+# ----------------------------------- what the gateway records during a long catchup (issue #25)
+
+SD_10_15 = '2026-11-06 10:15,21.2,45,10.9,84,8.2,10.9,2.0,3.0,230,1001.2,1015.3,150.0,1,0.0,0.6,0.6,4.8,19.5,450.0,0.0,0.5,439.3,2,14,19.6,52\n'
+
+
+def test_a_long_catchup_catches_up_again(make_driver, sd_station, sd_card, info_log):
+    """A record the SD card gets while WeeWX saves the catchup's records comes in another pass."""
+    drv = make_driver(archive_interval=300, **sd_station)
+    drv.catchup_repeat_after = 0            # every pass counts as long
+    gen = drv.genStartupRecords(NOV_2)
+    first = [next(gen) for _ in range(3)]
+    assert first[-1]['dateTime'] == _local('2026-11-06 10:10')
+    sd_card.files['202611A.csv'] += SD_10_15
+    rest = list(gen)
+    assert [r['dateTime'] for r in rest] == [_local('2026-11-06 10:15')]
+    assert rest[0]['outTemp'] == 10.9
+    assert drv.catchup_newest_ts == _local('2026-11-06 10:15')
+    assert 'catching up again from 2026-11-06 10:10' in info_log.text
+    # the third pass found nothing new
+    assert sd_card.requests.count('202611A.csv') == 3
+
+
+def test_a_quick_catchup_is_one_pass(make_driver, sd_station, sd_card):
+    records = list(make_driver(archive_interval=300, **sd_station).genStartupRecords(NOV_2))
+    assert len(records) == 3 and sd_card.requests.count('202611A.csv') == 1
+
+
+def test_catchup_passes_are_limited(make_driver, sd_station, sd_card, info_log):
+    drv = make_driver(archive_interval=300, **sd_station)
+    drv.catchup_repeat_after = 0
+    drv.CATCHUP_MAX_PASSES = 2
+    gen = drv.genStartupRecords(NOV_2)
+    assert len([next(gen) for _ in range(3)]) == 3
+    sd_card.files['202611A.csv'] += SD_10_15
+    assert len(list(gen)) == 1
+    assert 'stopped after 2 passes' in info_log.text
+
+
+def test_catchup_skips_a_record_it_already_gave(make_driver, station, monkeypatch):
+    """Ecowitt.net includes the record at the start time: it isn't given twice."""
+    drv = make_driver(**station)
+    passes = iter([[{'dateTime': 600}, {'dateTime': 900}], [{'dateTime': 900}, {'dateTime': 1200}]])
+    monkeypatch.setattr(drv, 'gen_catchup_pass', lambda since_ts: next(passes, []))
+    drv.catchup_repeat_after = 0
+    assert [r['dateTime'] for r in drv.genArchiveRecords(300)] == [600, 900, 1200]
+
+
+def test_loop_packets_the_catchup_archived_are_dropped(driver, monkeypatch):
+    """Loop packets queued during the catchup, from before its newest record, would only make
+    records WeeWX already has."""
+    items = iter([{'datetime': 1000, 'wh25.intemp': 20.0}, {'datetime': 2000, 'wh25.intemp': 20.5},
+                  {'datetime': 3000, 'wh25.intemp': 21.0}])
+    monkeypatch.setattr(driver.source, 'get', lambda timeout: next(items))
+    driver.catchup_newest_ts = 2000
+    packet = next(driver.genLoopPackets())
+    assert packet['dateTime'] == 3000 and packet['inTemp'] == 21.0
+
+
 # ------------------------------------- Ecowitt.net doesn't know the MAC address (issue #28)
 
 ERROR_40012 = {'code': 40012, 'msg': 'Illegal MAC/IMEI Parameter'}

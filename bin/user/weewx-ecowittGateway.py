@@ -6634,6 +6634,11 @@ class EcowittHttpDriver(weewx.drivers.AbstractDevice, EcowittCommon):
         see counter_fields()); only used with several gateways."""
 
         self.std_archive_interval = weeutil.weeutil.to_int(archive_interval) if archive_interval else None
+        # a catchup pass that took longer than this (seconds) is followed by
+        # another (see genArchiveRecords()); the newest record the catchup
+        # gave, older loop packets are dropped
+        self.catchup_repeat_after = self.std_archive_interval or 300
+        self.catchup_newest_ts = None
         # outages of every gateway (several gateways only)
         self.gap_mode = str(stn_dict.get('gap_mode', DEFAULT_GAP_MODE)).lower()
         self.max_gap_wait = weeutil.weeutil.to_int(stn_dict.get('max_gap_wait', DEFAULT_MAX_GAP_WAIT))
@@ -6659,6 +6664,9 @@ class EcowittHttpDriver(weewx.drivers.AbstractDevice, EcowittCommon):
         # the device(s) are polled once WeeWX runs the engine: the first
         # genStartupRecords() or genLoopPackets() call (see start_sources())
         self._hardware_name = None
+
+    # catchup passes at most (see genArchiveRecords())
+    CATCHUP_MAX_PASSES = 10
 
     def genLoopPackets(self):
         """Generator function that returns loop packets.
@@ -6686,7 +6694,15 @@ class EcowittHttpDriver(weewx.drivers.AbstractDevice, EcowittCommon):
             # a dict is sensor data
             if hasattr(queue_data, 'keys'):
                 self.source.log_received(queue_data)
-                yield self.source.loop_packet(queue_data)
+                packet = self.source.loop_packet(queue_data)
+                # packets queued during the catchup, from a time it has
+                # archived, would only make records WeeWX already has
+                if self.catchup_newest_ts is not None and packet['dateTime'] <= self.catchup_newest_ts:
+                    if self.driver_debug.loop:
+                        log.info('EcowittHttpDriver: Ignored loop packet %s: the catchup archived it',
+                                 timestamp_to_string(packet['dateTime']))
+                    continue
+                yield packet
             # an exception: a DeviceIOError means the device could not be
             # contacted, WeeWX will wait and restart the driver; anything else
             # is unexpected so log and raise it
@@ -6792,6 +6808,38 @@ class EcowittHttpDriver(weewx.drivers.AbstractDevice, EcowittCommon):
         Returns a generator function yielding archive records timestamped after
         lastgood_ts.
         """
+
+        # A catchup only reads the history the catchup source has when it
+        # starts (the SD card files, Ecowitt.net up to now), and a long one
+        # (months of SD card files) can take an hour. The loop packets queued
+        # meanwhile only cover the last QUEUE_SIZE polls, so what the gateway
+        # recorded during the catchup would be missing (issue #25). So when a
+        # pass took longer than an archive interval, catch up again from its
+        # newest record, until a pass is quick or finds nothing new.
+        since_ts = lastgood_ts
+        for count in range(1, self.CATCHUP_MAX_PASSES + 1):
+            started = time.time()
+            newest = since_ts
+            for rec in self.gen_catchup_pass(since_ts):
+                # (Ecowitt.net includes the record at since_ts)
+                if newest is not None and rec['dateTime'] <= newest:
+                    continue
+                newest = rec['dateTime']
+                self.catchup_newest_ts = newest
+                yield rec
+            took = time.time() - started
+            if newest == since_ts or took < self.catchup_repeat_after:
+                return
+            if count < self.CATCHUP_MAX_PASSES:
+                log.info('EcowittHttpDriver: Catchup: that took %d minute(s): catching up again from %s',
+                         round(took / 60), timestamp_to_string(newest))
+            since_ts = newest
+        log.warning('EcowittHttpDriver: Catchup: stopped after %d passes; loop packets carry on from now',
+                    self.CATCHUP_MAX_PASSES)
+
+    def gen_catchup_pass(self, lastgood_ts):
+        """One pass of the catchup: archive records after lastgood_ts from the
+        history the catchup source(s) have now."""
 
         # several gateways: their history is merged
         if self.multi:

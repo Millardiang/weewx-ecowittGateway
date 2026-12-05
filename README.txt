@@ -353,6 +353,12 @@ Ecowitt.net keeps 5-minute records for 90 days. Catchup records get the same [[s
 [[limits]] as live data. The sensor map uses the sensors paired now, so records from before a sensor
 was moved to another channel follow it to where it is now.
 
+A long catchup (months of SD card files) can take an hour or more while WeeWX saves the records, and
+the device goes on logging meanwhile. So when a catchup took longer than archive_interval, the
+driver catches up again from the newest record it saved, until a pass is quick or finds nothing new
+(at most 10 passes); the log says Catchup: that took N minute(s): catching up again from …. Live
+data then carries on from there, without a gap.
+
 After a catchup the log says how many records came from where and the time they cover. If their
 interval (the SD card's logging interval, or 5 minutes from Ecowitt.net) differs from WeeWX's
 archive_interval, a warning says so: the records are saved with their own interval, so set the SD

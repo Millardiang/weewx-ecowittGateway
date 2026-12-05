@@ -26,6 +26,13 @@ Added
 Fixed
 -----
 
+- A gap after a long catchup (issue #25, mKainzbauer: 18 months from the SD card). The catchup only
+  read the records the SD card (or Ecowitt.net) had when it started, and the loop packets queued
+  while WeeWX saved the records only cover the last 100 polls, so what the device logged during the
+  catchup was missing. Now a catchup that took longer than archive_interval is followed by another
+  from its newest record, until one is quick or finds nothing new (at most 10). Loop packets from
+  before the newest catchup record are dropped (WeeWX would have made records it already had), and a
+  record Ecowitt.net gives again (the one at the start time) is only saved once.
 - No barometer in WeeWX from a gateway without an outdoor sensor (GW2000 with no sensors: indoor
   temperature and humidity showed, pressure didn't). The driver gave pressure and relbarometer but
   no barometer, and WeeWX can't work barometer out from pressure without outTemp. Now barometer is

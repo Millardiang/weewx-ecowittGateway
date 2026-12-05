@@ -26,6 +26,13 @@ Added
 Fixed
 -----
 
+- No barometer in WeeWX from a gateway without an outdoor sensor (GW2000 with no sensors: indoor
+  temperature and humidity showed, pressure didn't). The driver gave pressure and relbarometer but
+  no barometer, and WeeWX can't work barometer out from pressure without outTemp. Now barometer is
+  the gateway's relative pressure (relbarometer is kept), live and in catchup records, unless
+  barometer or relbarometer is set in the field map settings. This also changes stations with an
+  outdoor sensor, whose barometer WeeWX worked out before: [StdWXCalculate] [[Calculations]]
+  barometer = software keeps that. README: "Pressure and barometer".
 - WeeWX ended when a catchup from Ecowitt.net failed (issue #28, Gert: after a new router,
   Ecowitt.net answered 40012: Illegal MAC/IMEI Parameter; also when Ecowitt.net can't be reached).
   With one gateway only SD card errors were caught. Now the error is logged, the catchup stops and

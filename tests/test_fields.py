@@ -242,6 +242,38 @@ def test_pm2_5_fallback_in_catchup_records(source):
     assert record['pm2_5'] == 7.0
 
 
+# ------------------------------------------------------------------ barometer
+
+
+def test_barometer_from_the_gateways_relative_pressure(source):
+    """barometer is the gateway's relative pressure, so a gateway with no outdoor sensor (no outTemp
+    for WeeWX to work it out) has one; relbarometer and pressure are kept."""
+    packet = source.mapped({'wh25.abs': 988.6, 'wh25.rel': 1033.9, 'wh25.intemp': 11.6})
+    assert packet['barometer'] == 1033.9 and packet['relbarometer'] == 1033.9
+    assert packet['pressure'] == 988.6
+    assert 'barometer' not in source.mapped({'wh25.intemp': 11.6})
+
+
+def test_barometer_in_catchup_records(source):
+    assert source.barometer_from_rel
+    record = {'relbarometer': 1015.1}
+    source.barometer_from_gateway(record)
+    assert record['barometer'] == 1015.1
+
+
+@pytest.mark.parametrize('extension, barometer', [({'barometer': 'wh25.abs'}, 988.6),
+                                                  ({'barometer': 'wh25.rel'}, 1033.9),
+                                                  ({'relbarometer': 'wh25.abs'}, None)])
+def test_no_barometer_fill_with_a_remapped_barometer(egw, station, extension, barometer):
+    """A field map setting for barometer or relbarometer is left as it is."""
+    src = egw.GatewaySource('gateway', dict(station, field_map_extensions=extension))
+    try:
+        assert not src.barometer_from_rel
+        assert src.mapped({'wh25.abs': 988.6, 'wh25.rel': 1033.9}).get('barometer') == barometer
+    finally:
+        src.stop()
+
+
 # ------------------------------------------------------------------ air quality
 
 

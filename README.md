@@ -406,9 +406,26 @@ It applies to loop packets and catchup records, and `[[limits]]` can check it. I
 and MQTT), but WeeWX only archives, and so only shows in reports and graphs, the fields the database
 has a column for. The standard database (`wview_extended`) has columns for the common ones, such as
 `outTemp`, `inTemp`, `pressure`, `rainRate`, `illuminance`, `UV`, `pm2_5`, `pm10_0`, `co2`,
-`extraTemp1`–`8`, `soilMoist1`–`4` and `leafWet1`–`2` (`rain`, `barometer` and `dewpoint` are
+`extraTemp1`–`8`, `soilMoist1`–`4`, `leafWet1`–`2` and `barometer` (`rain` and `dewpoint` are
 calculated by WeeWX). The Ecowitt-specific fields (`t_rainday`, `wh40_batt`, `pm2_52`,
 `gateway_online_garden` …) have no column there.
+
+**Pressure and barometer.** The gateway's indoor sensor gives two pressures: `pressure` is the
+absolute (station) pressure and `relbarometer` the relative (sea-level) pressure, as set by the
+gateway's barometer calibration. The driver also puts the relative pressure in `barometer`, the
+field the standard skins show, so the reports have the same barometer as the gateway and
+Ecowitt.net. This matters most for a gateway with no outdoor sensor: WeeWX can only work out
+`barometer` from `pressure` with the outdoor temperature (`outTemp`), so without one `barometer`
+would be empty, and the reports would show indoor temperature and humidity but no pressure. To
+have WeeWX work out `barometer` from `pressure` instead (it needs `outTemp` and the station
+altitude):
+
+    [StdWXCalculate]
+        [[Calculations]]
+            barometer = software
+
+If `barometer` or `relbarometer` is set in your field map settings, the driver leaves `barometer`
+to them (and to WeeWX).
 
 **The additions database.** With `[[additions]] enable = True` (the installer asks, default yes),
 the `EcowittAdditions` service archives the driver's fields of each archive record, live and

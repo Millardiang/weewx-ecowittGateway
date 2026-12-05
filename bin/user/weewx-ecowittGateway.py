@@ -2891,6 +2891,12 @@ class GatewaySource:
         fmap = self.mapper.field_map
         self.pm25_from_wh45 = fmap.get('pm2_5') == 'ch_pm25.1.PM25' and fmap.get('pm2_55') == 'co2.PM25'
         self.co2_from_indoor = fmap.get('co2') == 'co2.CO2' and fmap.get('co2_in') == 'wh25.CO2'
+        # barometer (sea-level pressure) is the gateway's relative pressure
+        # (relbarometer), unless barometer or relbarometer has been mapped to
+        # something else. WeeWX can only work barometer out from pressure
+        # with outTemp, so without this a gateway with no outdoor sensor
+        # would have no barometer
+        self.barometer_from_rel = 'barometer' not in fmap and fmap.get('relbarometer') == 'wh25.rel'
         # WeeWX radiation (W/m2) worked out from illuminance (lux), if
         # radiation_from_illuminance is set and radiation isn't mapped to
         # something
@@ -3054,6 +3060,7 @@ class GatewaySource:
         mapped_data = self.mapper.map_data(data)
         mapped_data['usUnits'] = self.unit_system
         self.pm25_fallback(mapped_data)
+        self.barometer_from_gateway(mapped_data)
         self.derive_radiation(mapped_data)
         self.limits.apply(mapped_data)
         if self.driver_debug.loop:
@@ -3077,6 +3084,15 @@ class GatewaySource:
             record['pm2_5'] = record['pm2_55']
         if self.co2_from_indoor and record.get('co2') is None and record.get('co2_in') is not None:
             record['co2'] = record['co2_in']
+
+    def barometer_from_gateway(self, record):
+        """barometer from the gateway's relative pressure (relbarometer), so
+        that WeeWX has a barometer with no outdoor temperature sensor, and the
+        same one as the gateway and Ecowitt.net. [StdWXCalculate]
+        [[Calculations]] barometer = software has WeeWX work it out instead."""
+
+        if self.barometer_from_rel and record.get('barometer') is None and record.get('relbarometer') is not None:
+            record['barometer'] = record['relbarometer']
 
     def derive_radiation(self, record):
         """radiation (W/m2) from illuminance (lux) with Ecowitt's factor
@@ -3211,6 +3227,7 @@ class GatewaySource:
                       'interval': rec['interval']}
             record.update(self.mapper.map_data(rec))
             self.pm25_fallback(record)
+            self.barometer_from_gateway(record)
             self.derive_radiation(record)
             self.limits.apply(record)
             if count == 0:

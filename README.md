@@ -1,6 +1,6 @@
 # weewx-ecowittGateway
 
-**Version:** 2.2.0 · WeeWX driver and service for Ecowitt gateways and consoles
+**Version:** 2.3.0 · WeeWX driver and service for Ecowitt gateways and consoles
 (local HTTP API, or the TCP API for the GW1000)
 
 weewx-ecowittGateway is built on Gary Roderick's Ecowitt local HTTP API driver (`ecowitt_http.py`
@@ -50,17 +50,17 @@ Vagrant or Ansible. The summary follows.
 
     For WeeWX package installs:
 
-        weectl extension install weewx-ecowittGateway-2.2.0.zip
+        weectl extension install weewx-ecowittGateway-2.3.0.zip
 
     For WeeWX *pip* installs the Python virtual environment must be activated before the extension is installed:
 
         source ~/weewx-venv/bin/activate
-        weectl extension install weewx-ecowittGateway-2.2.0.zip
+        weectl extension install weewx-ecowittGateway-2.3.0.zip
 
     For WeeWX installs from *git* the Python virtual environment must be activated before the extension is installed:
 
         source ~/weewx-venv/bin/activate
-        python3 ~/weewx/src/weectl.py extension install weewx-ecowittGateway-2.2.0.zip
+        python3 ~/weewx/src/weectl.py extension install weewx-ecowittGateway-2.3.0.zip
 
     The installer asks for the device IP address (and checks it), whether to use the device as the
     station driver or as a service, which rain gauge WeeWX `rain` comes from, and the optional
@@ -250,6 +250,7 @@ written to a JSON file and/or published to an MQTT broker (needs the *paho-mqtt*
             format = json            # json (<topic>/loop), individual (<topic>/<field>) or both
             units = native
             append_units_label = False
+            exclude = inTemp, inHumidity   # optional: fields never published
 
 The `EcowittGatewayExport` service in `restful_services` does this in both driver and service mode.
 The field names are WeeWX's (`outTemp`, `windSpeed`), with `usUnits` giving the unit system. With
@@ -257,6 +258,15 @@ The field names are WeeWX's (`outTemp`, `windSpeed`), with `usUnits` giving the 
 *weewx-mqtt* extension does, so `outTemp_C`, `windSpeed_mps`, `rain_mm`, `pm2_5_microgram_per_meter_cubed`
 and `wh40_batt_count`; `outHumidity`, `windDir`, `UV` and fields without a unit stay as they are.
 The label follows `units` (`outTemp_F` with `units = us`).
+
+**Keeping fields off MQTT.** `exclude` in `[[mqtt]]` lists fields that are never published, in any
+`format`. Indoor temperature and humidity, for instance, can show when a home is heated or empty,
+which may matter on a shared or public broker. Give the fields' WeeWX names (`inTemp`, not
+`inTemp_C`), separated by commas. The log lists them when WeeWX starts (`mqtt: not publishing …`).
+Only MQTT leaves them out: the loop packets, `ecwLoop.json`, the database and the reports keep them.
+With `retain = True` and `format = individual` or `both`, the broker still holds the last value
+each excluded field's topic had before. To clear one, publish an empty retained message to it, for
+example `mosquitto_pub -h localhost -t weewx/ecowitt/inTemp -r -n`.
 
 ### Using another extension's live data or database
 
@@ -753,7 +763,7 @@ Every installer question can be answered with an `ECOWITT_*` environment variabl
 be scripted (for example in a Vagrant or Ansible provisioner):
 
     sudo ECOWITT_NO_PROMPT=yes ECOWITT_IP_ADDRESS=192.168.1.100 ECOWITT_MODE=driver \
-        weectl extension install --yes weewx-ecowittGateway-2.2.0.zip
+        weectl extension install --yes weewx-ecowittGateway-2.3.0.zip
 
 Questions without a variable take their default (the existing setting where there is one), and the
 installer prints each answer and where it came from. A variable with a value the installer cannot

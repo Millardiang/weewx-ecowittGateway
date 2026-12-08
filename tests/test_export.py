@@ -89,6 +89,51 @@ def test_export_service_writes_json_and_publishes(egw, tmp_path):
         broker.close()
 
 
+@pytest.mark.parametrize('exclude', ['inTemp, inHumidity', ['inTemp', ' inHumidity ', '']])
+def test_mqtt_exclude(egw, tmp_path, exclude, info_log):
+    """Excluded fields are published in no format, labelled or not (issue #29); the loop
+    packet and ecwLoop.json keep them."""
+    pytest.importorskip('paho.mqtt.client')
+    broker = FakeBroker()
+    try:
+        config = {'WEEWX_ROOT': str(tmp_path), 'StdReport': {'HTML_ROOT': str(tmp_path)},
+                  'EcowittGateway': {'loop_json': {'enable': 'True', 'units': 'native'},
+                                     'mqtt': {'enable': 'True', 'host': '127.0.0.1', 'port': str(broker.port),
+                                              'topic': 'weather/test', 'format': 'both', 'units': 'native',
+                                              'append_units_label': 'True', 'exclude': exclude}}}
+        svc = egw.EcowittGatewayExport(FakeEngine(), config)
+        packet = dict(PACKET, inTemp=21.4, inHumidity=45.0)
+        try:
+            assert svc.mqtt.exclude == {'inTemp', 'inHumidity'}
+            assert broker.connected.wait(10)
+            svc.new_loop_packet(types.SimpleNamespace(packet=packet))
+            deadline = time.time() + 10
+            while 'weather/test/outTemp_C' not in dict(broker.published) and time.time() < deadline:
+                time.sleep(0.1)
+        finally:
+            svc.shutDown()
+        topics = dict(broker.published)
+        assert topics['weather/test/outTemp_C'] == '20.0'
+        assert not [t for t in topics if t.startswith(('weather/test/inTemp', 'weather/test/inHumidity'))]
+        loop = json.loads(topics['weather/test/loop'])
+        assert 'outTemp_C' in loop and not [k for k in loop if k.startswith(('inTemp', 'inHumidity'))]
+        assert packet['inTemp'] == 21.4                       # the loop packet keeps them
+        with open(os.path.join(str(tmp_path), 'ecwLoop.json')) as f:
+            assert json.load(f)['inTemp'] == 21.4
+        assert 'mqtt: not publishing inHumidity, inTemp' in info_log.text
+    finally:
+        broker.close()
+
+
+def test_mqtt_exclude_is_optional(egw):
+    pytest.importorskip('paho.mqtt.client')
+    publisher = egw.MqttPublisher({'enable': 'True', 'host': '127.0.0.1', 'port': '1'})
+    try:
+        assert publisher.exclude == frozenset()
+    finally:
+        publisher.close()
+
+
 def test_loop_json_writer_makes_the_folder(egw, tmp_path):
     """On a new station the web pages folder is only made by the first report."""
     writer = egw.LoopJsonWriter({'enable': 'True'}, html_dir=str(tmp_path / 'public_html'))

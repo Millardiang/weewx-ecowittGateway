@@ -365,19 +365,19 @@
 "lines": 5
 },
 "--version": {
-"digest": "0d783ac7c1e53a29",
+"digest": "712f3a8c3575d4b5",
 "lines": 1
 },
 "--version [down]": {
-"digest": "0d783ac7c1e53a29",
+"digest": "712f3a8c3575d4b5",
 "lines": 1
 },
 "--version [null]": {
-"digest": "0d783ac7c1e53a29",
+"digest": "712f3a8c3575d4b5",
 "lines": 1
 },
 "--version [sparse]": {
-"digest": "0d783ac7c1e53a29",
+"digest": "712f3a8c3575d4b5",
 "lines": 1
 },
 "--weewx-fields": {

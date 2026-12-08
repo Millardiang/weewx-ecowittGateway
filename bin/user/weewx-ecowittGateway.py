@@ -26,10 +26,10 @@ PARTICULAR PURPOSE.  See the GNU General Public License for more details.
 You should have received a copy of the GNU General Public License along with
 this program.  If not, see https://www.gnu.org/licenses/.
 
-Version: 2.2.0
+Version: 2.3.0
 
 Revision History
-    2.2.0 (unreleased)
+    2.3.0 (8 December 2026)
         - catchup into an empty database with several gateways (as with one);
           [[catchup]] start: where a catchup into an empty database starts
         - --service-map: the service's own settings ([EcowittHttpService],
@@ -37,6 +37,12 @@ Revision History
         - a failed Ecowitt.net catchup no longer ends WeeWX (issue #28);
           40012 (MAC address unknown): the account's device list is used;
           [[catchup]] mac
+        - barometer from the gateway's relative pressure (relbarometer kept),
+          so a gateway with no outdoor sensor has one
+        - a long catchup catches up again from its newest record, so what the
+          device logged meanwhile isn't missing (issue #25); loop packets the
+          catchup archived are dropped
+        - [[mqtt]] exclude: fields never published to MQTT (issue #29)
     2.1.7 (25 November 2026)
         - WH57 lightning: no error logged on every poll for the '--.-'
           distance a sensor gives before its first strike
@@ -216,7 +222,7 @@ log = logging.getLogger(__name__)
 
 
 DRIVER_NAME = 'EcowittGateway'
-DRIVER_VERSION = '2.2.0'
+DRIVER_VERSION = '2.3.0'
 # config section used by ecowitt_http.py; read if there is no [EcowittGateway]
 LEGACY_DRIVER_NAME = 'EcowittHttp'
 # this module, as WeeWX loads it
@@ -2193,8 +2199,10 @@ class MqttPublisher:
 
     Config ([EcowittGateway] [[mqtt]]): enable, host, port, username,
     password, topic, format (json, individual or both), units,
-    append_units_label, qos, retain, tls, ca_certs, certfile, keyfile,
-    tls_insecure, client_id, keepalive.
+    append_units_label, exclude, qos, retain, tls, ca_certs, certfile,
+    keyfile, tls_insecure, client_id, keepalive. exclude: fields (their
+    WeeWX names, eg inTemp, inHumidity) that are never published, in any
+    format; the loop packets and the database keep them (issue #29).
     """
 
     formats = ('json', 'individual', 'both')
@@ -2225,6 +2233,10 @@ class MqttPublisher:
             self.format = 'json'
         self.units = check_units(config.get('units', 'native'), 'mqtt')
         self.append_units_label = to_bool(config.get('append_units_label', False))
+        # a list from weewx.conf, or a string if quoted ("inTemp, inHumidity")
+        exclude = config.get('exclude') or []
+        exclude = exclude.split(',') if isinstance(exclude, str) else exclude
+        self.exclude = frozenset(n.strip() for n in map(str, exclude) if n.strip())
         self.qos = min(max(to_int(config.get('qos', 0)), 0), 2)
         self.retain = to_bool(config.get('retain', False))
         self.errors = OnceLogger('mqtt')
@@ -2251,6 +2263,8 @@ class MqttPublisher:
         log.info("loop data will be published to MQTT broker %s:%s, topic '%s' (%s, %s units%s)",
                  self.host, self.port, self.topic, self.format, self.units,
                  ', labelled' if self.append_units_label else '')
+        if self.exclude:
+            log.info('mqtt: not publishing %s', ', '.join(sorted(self.exclude)))
 
     @staticmethod
     def _failed(rc):
@@ -2276,6 +2290,8 @@ class MqttPublisher:
         if not self.enabled:
             return
         try:
+            if self.exclude:
+                packet = {k: v for k, v in packet.items() if k not in self.exclude}
             data = export_packet(packet, self.units, self.append_units_label)
             messages = []
             if self.format in ('json', 'both'):

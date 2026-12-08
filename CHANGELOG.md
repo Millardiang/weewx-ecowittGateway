@@ -10,6 +10,10 @@ All notable changes to weewx-ecowittGateway are recorded here. Versions follow
 - `exclude` in `[[mqtt]]` (issue #29, mKainzbauer): fields that are never published to MQTT, in any
   `format` (`exclude = inTemp, inHumidity`, for privacy on a shared or public broker). The loop
   packets, `ecwLoop.json` and the database keep them. Without `exclude` nothing changes.
+## [2.2.0] – unreleased
+
+### Added
+
 - Catchup into an empty database. With several gateways (`[[sources]]`) the catchup gave up with
   `Catchup: the database is empty, so there is nothing to catch up`. Now, as with one gateway, it
   imports everything the catchup source has (every SD card history file, or 90 days from

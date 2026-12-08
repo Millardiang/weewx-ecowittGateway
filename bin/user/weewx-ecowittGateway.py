@@ -26,14 +26,23 @@ PARTICULAR PURPOSE.  See the GNU General Public License for more details.
 You should have received a copy of the GNU General Public License along with
 this program.  If not, see https://www.gnu.org/licenses/.
 
-Version: 2.2.0
+Version: 2.3.0
 
 Revision History
-    2.2.0 (unreleased)
+    2.3.0 (8 December 2026)
         - catchup into an empty database with several gateways (as with one);
           [[catchup]] start: where a catchup into an empty database starts
         - --service-map: the service's own settings ([EcowittHttpService],
           else [EcowittGateway]), not the default map
+        - a failed Ecowitt.net catchup no longer ends WeeWX (issue #28);
+          40012 (MAC address unknown): the account's device list is used;
+          [[catchup]] mac
+        - barometer from the gateway's relative pressure (relbarometer kept),
+          so a gateway with no outdoor sensor has one
+        - a long catchup catches up again from its newest record, so what the
+          device logged meanwhile isn't missing (issue #25); loop packets the
+          catchup archived are dropped
+        - [[mqtt]] exclude: fields never published to MQTT (issue #29)
     2.1.7 (25 November 2026)
         - WH57 lightning: no error logged on every poll for the '--.-'
           distance a sensor gives before its first strike
@@ -213,7 +222,7 @@ log = logging.getLogger(__name__)
 
 
 DRIVER_NAME = 'EcowittGateway'
-DRIVER_VERSION = '2.2.0'
+DRIVER_VERSION = '2.3.0'
 # config section used by ecowitt_http.py; read if there is no [EcowittGateway]
 LEGACY_DRIVER_NAME = 'EcowittHttp'
 # this module, as WeeWX loads it
@@ -793,7 +802,32 @@ class InvalidApiResponseError(Exception):
 
 
 class ApiResponseError(Exception):
-    """Exception raised when an API response error code is received."""
+    """Exception raised when an API response error code is received; code is
+    the Ecowitt.net result code."""
+
+    def __init__(self, msg, code=None):
+        super().__init__(msg)
+        self.code = code
+
+
+def api_error_code(e):
+    """The Ecowitt.net result code behind an exception, or None."""
+
+    while e is not None:
+        if isinstance(e, ApiResponseError):
+            return e.code
+        e = e.__cause__
+    return None
+
+
+def normalize_mac(text):
+    """'aa-bb-cc-dd-ee-ff', 'AABBCCDDEEFF' ... as 'AA:BB:CC:DD:EE:FF'; ValueError
+    if text isn't a MAC address."""
+
+    digits = re.sub(r'[^0-9A-Fa-f]', '', str(text))
+    if len(digits) != 12 or re.sub(r'[\s:.-]', '', str(text)) != digits:
+        raise ValueError(f"'{text}' is not a MAC address such as AA:BB:CC:DD:EE:FF")
+    return ':'.join(digits[i:i + 2] for i in range(0, 12, 2)).upper()
 
 
 # ============================================================================
@@ -2165,8 +2199,10 @@ class MqttPublisher:
 
     Config ([EcowittGateway] [[mqtt]]): enable, host, port, username,
     password, topic, format (json, individual or both), units,
-    append_units_label, qos, retain, tls, ca_certs, certfile, keyfile,
-    tls_insecure, client_id, keepalive.
+    append_units_label, exclude, qos, retain, tls, ca_certs, certfile,
+    keyfile, tls_insecure, client_id, keepalive. exclude: fields (their
+    WeeWX names, eg inTemp, inHumidity) that are never published, in any
+    format; the loop packets and the database keep them (issue #29).
     """
 
     formats = ('json', 'individual', 'both')
@@ -2197,6 +2233,10 @@ class MqttPublisher:
             self.format = 'json'
         self.units = check_units(config.get('units', 'native'), 'mqtt')
         self.append_units_label = to_bool(config.get('append_units_label', False))
+        # a list from weewx.conf, or a string if quoted ("inTemp, inHumidity")
+        exclude = config.get('exclude') or []
+        exclude = exclude.split(',') if isinstance(exclude, str) else exclude
+        self.exclude = frozenset(n.strip() for n in map(str, exclude) if n.strip())
         self.qos = min(max(to_int(config.get('qos', 0)), 0), 2)
         self.retain = to_bool(config.get('retain', False))
         self.errors = OnceLogger('mqtt')
@@ -2223,6 +2263,8 @@ class MqttPublisher:
         log.info("loop data will be published to MQTT broker %s:%s, topic '%s' (%s, %s units%s)",
                  self.host, self.port, self.topic, self.format, self.units,
                  ', labelled' if self.append_units_label else '')
+        if self.exclude:
+            log.info('mqtt: not publishing %s', ', '.join(sorted(self.exclude)))
 
     @staticmethod
     def _failed(rc):
@@ -2248,6 +2290,8 @@ class MqttPublisher:
         if not self.enabled:
             return
         try:
+            if self.exclude:
+                packet = {k: v for k, v in packet.items() if k not in self.exclude}
             data = export_packet(packet, self.units, self.append_units_label)
             messages = []
             if self.format in ('json', 'both'):
@@ -2828,6 +2872,14 @@ class GatewaySource:
         # combine catchup records into WeeWX's archive_interval records (one
         # gateway; several gateways' records always are, see align_history())
         self.catchup_align = weeutil.weeutil.tobool(catchup_dict.get('align', DEFAULT_CATCHUP_ALIGN))
+        # the MAC address Ecowitt.net has for the device, if it isn't the one
+        # the gateway gives (None: the gateway's), see history_request()
+        self.catchup_mac = None
+        if catchup_dict.get('mac') not in (None, ''):
+            try:
+                self.catchup_mac = normalize_mac(catchup_dict['mac'])
+            except ValueError as e:
+                log.error("%s: [[catchup]] mac: %s; the gateway's MAC address is used", self.label, e)
         # where a catchup into an empty database starts (None: everything the
         # catchup source has)
         self.catchup_start = None
@@ -2855,6 +2907,12 @@ class GatewaySource:
         fmap = self.mapper.field_map
         self.pm25_from_wh45 = fmap.get('pm2_5') == 'ch_pm25.1.PM25' and fmap.get('pm2_55') == 'co2.PM25'
         self.co2_from_indoor = fmap.get('co2') == 'co2.CO2' and fmap.get('co2_in') == 'wh25.CO2'
+        # barometer (sea-level pressure) is the gateway's relative pressure
+        # (relbarometer), unless barometer or relbarometer has been mapped to
+        # something else. WeeWX can only work barometer out from pressure
+        # with outTemp, so without this a gateway with no outdoor sensor
+        # would have no barometer
+        self.barometer_from_rel = 'barometer' not in fmap and fmap.get('relbarometer') == 'wh25.rel'
         # WeeWX radiation (W/m2) worked out from illuminance (lux), if
         # radiation_from_illuminance is set and radiation isn't mapped to
         # something
@@ -3018,6 +3076,7 @@ class GatewaySource:
         mapped_data = self.mapper.map_data(data)
         mapped_data['usUnits'] = self.unit_system
         self.pm25_fallback(mapped_data)
+        self.barometer_from_gateway(mapped_data)
         self.derive_radiation(mapped_data)
         self.limits.apply(mapped_data)
         if self.driver_debug.loop:
@@ -3041,6 +3100,15 @@ class GatewaySource:
             record['pm2_5'] = record['pm2_55']
         if self.co2_from_indoor and record.get('co2') is None and record.get('co2_in') is not None:
             record['co2'] = record['co2_in']
+
+    def barometer_from_gateway(self, record):
+        """barometer from the gateway's relative pressure (relbarometer), so
+        that WeeWX has a barometer with no outdoor temperature sensor, and the
+        same one as the gateway and Ecowitt.net. [StdWXCalculate]
+        [[Calculations]] barometer = software has WeeWX work it out instead."""
+
+        if self.barometer_from_rel and record.get('barometer') is None and record.get('relbarometer') is not None:
+            record['barometer'] = record['relbarometer']
 
     def derive_radiation(self, record):
         """radiation (W/m2) from illuminance (lux) with Ecowitt's factor
@@ -3106,7 +3174,7 @@ class GatewaySource:
         def net():
             return EcowittNetCatchup(api_key=self.api_key,
                                      app_key=self.app_key,
-                                     mac=self.mac_address,
+                                     mac=self.catchup_mac or self.mac_address,
                                      driver_debug=self.driver_debug)
 
         def device():
@@ -3175,6 +3243,7 @@ class GatewaySource:
                       'interval': rec['interval']}
             record.update(self.mapper.map_data(rec))
             self.pm25_fallback(record)
+            self.barometer_from_gateway(record)
             self.derive_radiation(record)
             self.limits.apply(record)
             if count == 0:
@@ -5512,6 +5581,13 @@ class EcowittNetCatchup(Catchup):
             # could not obtain the device MAC address, raise a
             # CatchupObjectError with a suitable error message
             raise CatchupObjectError('Device MAC address not found')
+        if self.mac:
+            try:
+                self.mac = normalize_mac(self.mac)
+            except ValueError:
+                pass
+        # whether the account's devices have been looked at for a 40012 error
+        self.mac_checked = False
 
     @property
     def name(self):
@@ -5604,7 +5680,7 @@ class EcowittNetCatchup(Catchup):
             # failed or the data invalid. So wrap in a try .. except to catch
             # and handle any exceptions.
             try:
-                day_data = self.request(command_str='history', data=data, headers=None)
+                day_data = self.history_request(data)
             except (socket.timeout, urllib.error.URLError, InvalidApiResponseError) as e:
                 # A technical comms error was encountered or the response
                 # received contains invalid data, either way we cannot
@@ -5629,6 +5705,61 @@ class EcowittNetCatchup(Catchup):
                         rec.update(parsed_day_data[ts])
                         # yield the archive-like record
                         yield rec
+
+    def history_request(self, data):
+        """A history request. If Ecowitt.net doesn't know the MAC address for
+        this account (40012: the gateway's MAC isn't the one Ecowitt.net has,
+        eg the Ethernet MAC rather than the WiFi one, issue #28), the account's
+        devices are listed once: with only one, its MAC is used, and the log
+        says so; otherwise the log lists them, for [[catchup]] mac."""
+
+        try:
+            return self.request(command_str='history', data=data, headers=None)
+        except InvalidApiResponseError as e:
+            if api_error_code(e) != 40012 or self.mac_checked:
+                raise
+            self.mac_checked = True
+            devices = self.account_devices()
+            if devices is None:
+                log.error('Ecowitt.net does not know MAC address %s for this account (40012), and its '
+                          'list of devices could not be read. Set [[catchup]] mac to the MAC address '
+                          'Ecowitt.net shows for the device.', self.mac)
+                raise
+            macs = sorted({mac for _, mac, _ in devices})
+            if len(macs) == 1 and macs[0] != self.mac:
+                name = next(n for n, mac, _ in devices if mac == macs[0])
+                log.warning("Ecowitt.net does not know MAC address %s for this account (40012); its "
+                            "only device, '%s', is %s, so that is used. To use it without this step, set "
+                            "[[catchup]] mac = %s", self.mac, name, macs[0], macs[0])
+                self.mac = data['mac'] = macs[0]
+                return self.request(command_str='history', data=data, headers=None)
+            log.error('Ecowitt.net does not know MAC address %s for this account (40012). Its devices: '
+                      '%s. Set [[catchup]] mac to the right one.', self.mac,
+                      '; '.join(f"'{n}' {mac} {model}".rstrip() for n, mac, model in devices) or 'none')
+            raise
+
+    def account_devices(self):
+        """[(name, MAC address, model)] of the devices on the Ecowitt.net
+        account, or None if the list can't be read."""
+
+        try:
+            response = self.request(command_str='list', max_tries=1,
+                                    data={'application_key': self.app_key, 'api_key': self.api_key,
+                                          'page': 1, 'limit': 100})
+        except (OSError, InvalidApiResponseError) as e:
+            log.error('Ecowitt.net: could not list the devices on the account: %s', e)
+            return None
+        data = response.get('data') if isinstance(response, dict) else None
+        items = data.get('list') if isinstance(data, dict) else data
+        devices = []
+        for item in items if isinstance(items, list) else ():
+            if isinstance(item, dict) and item.get('mac'):
+                try:
+                    mac = normalize_mac(item['mac'])
+                except ValueError:
+                    continue
+                devices.append((str(item.get('name', '')), mac, str(item.get('stationtype', ''))))
+        return devices
 
     def request(self, command_str, data=None, headers=None, max_tries=3):
         """Send a HTTP request to the Ecowitt.net API and return the response.
@@ -5695,7 +5826,10 @@ class EcowittNetCatchup(Catchup):
                     # the next attempt.
                     log.error('Invalid Ecowitt.net API response on attempt %d' % (attempt + 1))
                     log.error('   **** %s' % e)
-                    if attempt < max_tries - 1:
+                    # a 400xx code (a key or the MAC address Ecowitt.net doesn't
+                    # know) is the same on every attempt; -1 is 'busy'
+                    permanent = isinstance(e, ApiResponseError) and isinstance(e.code, int) and e.code >= 40000
+                    if attempt < max_tries - 1 and not permanent:
                         continue
                     else:
                         raise InvalidApiResponseError(e) from e
@@ -5734,7 +5868,7 @@ class EcowittNetCatchup(Catchup):
                 # exception with a suitable error message
                 code = json_resp.get('code', 'no code')
                 raise ApiResponseError(f"Received API response error code "
-                                       f"'{code}': {self.api_result_codes.get(code)}")
+                                       f"'{code}': {self.api_result_codes.get(code)}", code=code)
         else:
             # response is None or zero length, raise an InvalidApiResponseError
             # exception
@@ -6516,6 +6650,11 @@ class EcowittHttpDriver(weewx.drivers.AbstractDevice, EcowittCommon):
         see counter_fields()); only used with several gateways."""
 
         self.std_archive_interval = weeutil.weeutil.to_int(archive_interval) if archive_interval else None
+        # a catchup pass that took longer than this (seconds) is followed by
+        # another (see genArchiveRecords()); the newest record the catchup
+        # gave, older loop packets are dropped
+        self.catchup_repeat_after = self.std_archive_interval or 300
+        self.catchup_newest_ts = None
         # outages of every gateway (several gateways only)
         self.gap_mode = str(stn_dict.get('gap_mode', DEFAULT_GAP_MODE)).lower()
         self.max_gap_wait = weeutil.weeutil.to_int(stn_dict.get('max_gap_wait', DEFAULT_MAX_GAP_WAIT))
@@ -6541,6 +6680,9 @@ class EcowittHttpDriver(weewx.drivers.AbstractDevice, EcowittCommon):
         # the device(s) are polled once WeeWX runs the engine: the first
         # genStartupRecords() or genLoopPackets() call (see start_sources())
         self._hardware_name = None
+
+    # catchup passes at most (see genArchiveRecords())
+    CATCHUP_MAX_PASSES = 10
 
     def genLoopPackets(self):
         """Generator function that returns loop packets.
@@ -6568,7 +6710,15 @@ class EcowittHttpDriver(weewx.drivers.AbstractDevice, EcowittCommon):
             # a dict is sensor data
             if hasattr(queue_data, 'keys'):
                 self.source.log_received(queue_data)
-                yield self.source.loop_packet(queue_data)
+                packet = self.source.loop_packet(queue_data)
+                # packets queued during the catchup, from a time it has
+                # archived, would only make records WeeWX already has
+                if self.catchup_newest_ts is not None and packet['dateTime'] <= self.catchup_newest_ts:
+                    if self.driver_debug.loop:
+                        log.info('EcowittHttpDriver: Ignored loop packet %s: the catchup archived it',
+                                 timestamp_to_string(packet['dateTime']))
+                    continue
+                yield packet
             # an exception: a DeviceIOError means the device could not be
             # contacted, WeeWX will wait and restart the driver; anything else
             # is unexpected so log and raise it
@@ -6675,6 +6825,38 @@ class EcowittHttpDriver(weewx.drivers.AbstractDevice, EcowittCommon):
         lastgood_ts.
         """
 
+        # A catchup only reads the history the catchup source has when it
+        # starts (the SD card files, Ecowitt.net up to now), and a long one
+        # (months of SD card files) can take an hour. The loop packets queued
+        # meanwhile only cover the last QUEUE_SIZE polls, so what the gateway
+        # recorded during the catchup would be missing (issue #25). So when a
+        # pass took longer than an archive interval, catch up again from its
+        # newest record, until a pass is quick or finds nothing new.
+        since_ts = lastgood_ts
+        for count in range(1, self.CATCHUP_MAX_PASSES + 1):
+            started = time.time()
+            newest = since_ts
+            for rec in self.gen_catchup_pass(since_ts):
+                # (Ecowitt.net includes the record at since_ts)
+                if newest is not None and rec['dateTime'] <= newest:
+                    continue
+                newest = rec['dateTime']
+                self.catchup_newest_ts = newest
+                yield rec
+            took = time.time() - started
+            if newest == since_ts or took < self.catchup_repeat_after:
+                return
+            if count < self.CATCHUP_MAX_PASSES:
+                log.info('EcowittHttpDriver: Catchup: that took %d minute(s): catching up again from %s',
+                         round(took / 60), timestamp_to_string(newest))
+            since_ts = newest
+        log.warning('EcowittHttpDriver: Catchup: stopped after %d passes; loop packets carry on from now',
+                    self.CATCHUP_MAX_PASSES)
+
+    def gen_catchup_pass(self, lastgood_ts):
+        """One pass of the catchup: archive records after lastgood_ts from the
+        history the catchup source(s) have now."""
+
         # several gateways: their history is merged
         if self.multi:
             yield from self.gen_merged_archive_records(lastgood_ts)
@@ -6689,8 +6871,12 @@ class EcowittHttpDriver(weewx.drivers.AbstractDevice, EcowittCommon):
                     log.info('genArchiveRecords: Yielding archive '
                              'record %s' % timestamp_to_string(rec['dateTime']))
                 yield rec
-        except DeviceIOError as e:
+        except (DeviceIOError, OSError, InvalidApiResponseError) as e:
+            # (Ecowitt.net unreachable, or an error such as 40012 for a MAC
+            # address it doesn't know: WeeWX ended, issue #28) the catchup
+            # stops; live data carries on
             log.error('genArchiveRecords: History access error: %s', e)
+            log.error('genArchiveRecords: Catchup stopped; WeeWX carries on with live data')
 
     def gen_merged_archive_records(self, lastgood_ts):
         """Catchup with several gateways.

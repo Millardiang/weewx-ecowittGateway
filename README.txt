@@ -1,7 +1,7 @@
 WEEWX-ECOWITTGATEWAY
 ====================
 
-Version: 2.2.0 · WeeWX driver and service for Ecowitt gateways and consoles (local HTTP API, or the
+Version: 2.3.0 · WeeWX driver and service for Ecowitt gateways and consoles (local HTTP API, or the
 TCP API for the GW1000)
 
 weewx-ecowittGateway is built on Gary Roderick's Ecowitt local HTTP API driver (ecowitt_http.py
@@ -77,18 +77,18 @@ Installation as a WeeWX driver
 
     For WeeWX package installs:
 
-        weectl extension install weewx-ecowittGateway-2.2.0.zip
+        weectl extension install weewx-ecowittGateway-2.3.0.zip
 
     For WeeWX pip installs the Python virtual environment must be activated before the extension is
     installed:
 
-        source ~/weewx-venv/bin/activate weectl extension install weewx-ecowittGateway-2.2.0.zip
+        source ~/weewx-venv/bin/activate weectl extension install weewx-ecowittGateway-2.3.0.zip
 
     For WeeWX installs from git the Python virtual environment must be activated before the
     extension is installed:
 
         source ~/weewx-venv/bin/activate python3 ~/weewx/src/weectl.py extension install
-        weewx-ecowittGateway-2.2.0.zip
+        weewx-ecowittGateway-2.3.0.zip
 
     The installer asks for the device IP address (and checks it), whether to use the device as the
     station driver or as a service, which rain gauge WeeWX rain comes from, and the optional
@@ -301,6 +301,7 @@ written to a JSON file and/or published to an MQTT broker (needs the paho-mqtt p
     pages folder (HTML_ROOT) units = native           # native, us, metric or metricwx [[mqtt]]
     enable = True host = localhost port = 1883 topic = weewx/ecowitt format = json            # json
     (<topic>/loop), individual (<topic>/<field>) or both units = native append_units_label = False
+    exclude = inTemp, inHumidity   # optional: fields never published
 
 The EcowittGatewayExport service in restful_services does this in both driver and service mode. The
 field names are WeeWX's (outTemp, windSpeed), with usUnits giving the unit system. With
@@ -308,6 +309,15 @@ append_units_label = True (in either section) each field's unit is added to its 
 weewx-mqtt extension does, so outTemp_C, windSpeed_mps, rain_mm, pm2_5_microgram_per_meter_cubed and
 wh40_batt_count; outHumidity, windDir, UV and fields without a unit stay as they are. The label
 follows units (outTemp_F with units = us).
+
+Keeping fields off MQTT. exclude in [[mqtt]] lists fields that are never published, in any format.
+Indoor temperature and humidity, for instance, can show when a home is heated or empty, which may
+matter on a shared or public broker. Give the fields' WeeWX names (inTemp, not inTemp_C), separated
+by commas. The log lists them when WeeWX starts (mqtt: not publishing …). Only MQTT leaves them out:
+the loop packets, ecwLoop.json, the database and the reports keep them. With retain = True and
+format = individual or both, the broker still holds the last value each excluded field's topic had
+before. To clear one, publish an empty retained message to it, for example mosquitto_pub -h
+localhost -t weewx/ecowitt/inTemp -r -n.
 
 Using another extension's live data or database
 -----------------------------------------------
@@ -344,13 +354,20 @@ When WeeWX starts it can fetch missed data from the device's SD card or from Eco
     [EcowittGateway] [[catchup]] source = either          # either, device, net or none api_key =
     ...            # Ecowitt.net API key, for net app_key = ...            # Ecowitt.net application
     key, for net align = false            # true: saved at WeeWX's archive_interval times start =
-    2025-01-01       # an empty database: catch up from this date (default: everything)
+    2025-01-01       # an empty database: catch up from this date (default: everything) mac =
+    AA:BB:CC:DD:EE:FF  # net: the MAC address Ecowitt.net has (default: the gateway's)
 
 either tries the SD card first, then Ecowitt.net. The SD card's history files are read from port 81
 of the device (file_port in [[catchup]] changes that, for a device behind port forwarding).
 Ecowitt.net keeps 5-minute records for 90 days. Catchup records get the same [[sensor_map]] and
 [[limits]] as live data. The sensor map uses the sensors paired now, so records from before a sensor
 was moved to another channel follow it to where it is now.
+
+A long catchup (months of SD card files) can take an hour or more while WeeWX saves the records, and
+the device goes on logging meanwhile. So when a catchup took longer than archive_interval, the
+driver catches up again from the newest record it saved, until a pass is quick or finds nothing new
+(at most 10 passes); the log says Catchup: that took N minute(s): catching up again from …. Live
+data then carries on from there, without a gap.
 
 After a catchup the log says how many records came from where and the time they cover. If their
 interval (the SD card's logging interval, or 5 minutes from Ecowitt.net) differs from WeeWX's
@@ -368,6 +385,14 @@ Each archive interval's records are then combined into one record at the end of 
 combined (averages, the highest gust and rain rate, the last rain total); records logged less often
 leave gaps, and a warning says so. The interval in progress when WeeWX starts is left to the live
 data. With several gateways ([[sources]]) the records are always aligned.
+
+Ecowitt.net and the MAC address. Ecowitt.net finds the device by its MAC address, which the driver
+asks the gateway for. A gateway with Ethernet and WiFi (GW2000, GW3000) has a MAC address for each,
+and if it gives the other one (after a new router, say), Ecowitt.net answers 40012: Illegal MAC/IMEI
+Parameter. The driver then looks at the devices on the account: with only one, it uses that device's
+MAC address and the log says so; with more, the log lists them. Set mac in [[catchup]] to the one
+Ecowitt.net shows for the device (its device page on ecowitt.net, or the log). A catchup that fails
+is logged and stops; WeeWX carries on with live data.
 
 A new database. With an empty database the catchup imports everything the catchup source has: every
 history file on the SD card, or the last 90 days from Ecowitt.net. That way the history of a station
@@ -442,9 +467,24 @@ Fields, the database and [Accumulator]
 Storing fields in the database. Every mapped field is in each loop packet (and in ecwLoop.json and
 MQTT), but WeeWX only archives, and so only shows in reports and graphs, the fields the database has
 a column for. The standard database (wview_extended) has columns for the common ones, such as
-outTemp, inTemp, pressure, rainRate, illuminance, UV, pm2_5, pm10_0, co2, extraTemp1–8, soilMoist1–4
-and leafWet1–2 (rain, barometer and dewpoint are calculated by WeeWX). The Ecowitt-specific fields
-(t_rainday, wh40_batt, pm2_52, gateway_online_garden …) have no column there.
+outTemp, inTemp, pressure, rainRate, illuminance, UV, pm2_5, pm10_0, co2, extraTemp1–8,
+soilMoist1–4, leafWet1–2 and barometer (rain and dewpoint are calculated by WeeWX). The
+Ecowitt-specific fields (t_rainday, wh40_batt, pm2_52, gateway_online_garden …) have no column
+there.
+
+Pressure and barometer. The gateway's indoor sensor gives two pressures: pressure is the absolute
+(station) pressure and relbarometer the relative (sea-level) pressure, as set by the gateway's
+barometer calibration. The driver also puts the relative pressure in barometer, the field the
+standard skins show, so the reports have the same barometer as the gateway and Ecowitt.net. This
+matters most for a gateway with no outdoor sensor: WeeWX can only work out barometer from pressure
+with the outdoor temperature (outTemp), so without one barometer would be empty, and the reports
+would show indoor temperature and humidity but no pressure. To have WeeWX work out barometer from
+pressure instead (it needs outTemp and the station altitude):
+
+    [StdWXCalculate] [[Calculations]] barometer = software
+
+If barometer or relbarometer is set in your field map settings, the driver leaves barometer to them
+(and to WeeWX).
 
 The additions database. With [[additions]] enable = True (the installer asks, default yes), the
 EcowittAdditions service archives the driver's fields of each archive record, live and catchup, that
@@ -780,7 +820,7 @@ Every installer question can be answered with an ECOWITT_* environment variable,
 be scripted (for example in a Vagrant or Ansible provisioner):
 
     sudo ECOWITT_NO_PROMPT=yes ECOWITT_IP_ADDRESS=192.168.1.100 ECOWITT_MODE=driver \ weectl
-    extension install --yes weewx-ecowittGateway-2.2.0.zip
+    extension install --yes weewx-ecowittGateway-2.3.0.zip
 
 Questions without a variable take their default (the existing setting where there is one), and the
 installer prints each answer and where it came from. A variable with a value the installer cannot

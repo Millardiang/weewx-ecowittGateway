@@ -4,8 +4,59 @@ CHANGELOG
 All notable changes to weewx-ecowittGateway are recorded here. Versions follow Semantic Versioning
 (https://semver.org/).
 
+[2.3.0] – 8 December 2026
+
+Added
+-----
+
+- exclude in [[mqtt]] (issue #29, mKainzbauer): fields that are never published to MQTT, in any
+  format (exclude = inTemp, inHumidity, for privacy on a shared or public broker). The loop packets,
+  ecwLoop.json and the database keep them. Without exclude nothing changes.
+- Catchup into an empty database. With several gateways ([[sources]]) the catchup gave up with
+  Catchup: the database is empty, so there is nothing to catch up. Now, as with one gateway, it
+  imports everything the catchup source has (every SD card history file, or 90 days from
+  Ecowitt.net), so a station's history goes into a new WeeWX database. New start in [[catchup]]
+  (2025-01-01, 2025-01-01 14:30): where a catchup into an empty database starts. It isn't used once
+  the database has records. The log says where the catchup started.
+- mac in [[catchup]]: the MAC address Ecowitt.net has for the device, when it isn't the one the
+  gateway gives (AA:BB:CC:DD:EE:FF, AA-BB-CC-DD-EE-FF or AABBCCDDEEFF).
+- README: how to keep sensors paired to different gateways in fields of their own (each gateway's
+  [[[[field_map_extensions]]]] in [[sources]]), and how to run the driver and the service together,
+  each with its own gateway ([EcowittHttpService], which the service reads before [EcowittGateway]).
+  Both already worked, but neither was documented.
+
+Fixed
+-----
+
+- A gap after a long catchup (issue #25, mKainzbauer: 18 months from the SD card). The catchup only
+  read the records the SD card (or Ecowitt.net) had when it started, and the loop packets queued
+  while WeeWX saved the records only cover the last 100 polls, so what the device logged during the
+  catchup was missing. Now a catchup that took longer than archive_interval is followed by another
+  from its newest record, until one is quick or finds nothing new (at most 10). Loop packets from
+  before the newest catchup record are dropped (WeeWX would have made records it already had), and a
+  record Ecowitt.net gives again (the one at the start time) is only saved once.
+- No barometer in WeeWX from a gateway without an outdoor sensor (GW2000 with no sensors: indoor
+  temperature and humidity showed, pressure didn't). The driver gave pressure and relbarometer but
+  no barometer, and WeeWX can't work barometer out from pressure without outTemp. Now barometer is
+  the gateway's relative pressure (relbarometer is kept), live and in catchup records, unless
+  barometer or relbarometer is set in the field map settings. This also changes stations with an
+  outdoor sensor, whose barometer WeeWX worked out before: [StdWXCalculate] [[Calculations]]
+  barometer = software keeps that. README: "Pressure and barometer".
+- WeeWX ended when a catchup from Ecowitt.net failed (issue #28, Gert: after a new router,
+  Ecowitt.net answered 40012: Illegal MAC/IMEI Parameter; also when Ecowitt.net can't be reached).
+  With one gateway only SD card errors were caught. Now the error is logged, the catchup stops and
+  WeeWX carries on with live data, as with several gateways.
+- Ecowitt.net error 40012 (it doesn't know the MAC address for this account: a gateway with Ethernet
+  and WiFi has a MAC address for each, and may give the other one). The driver lists the devices on
+  the account: with only one, its MAC address is used and the log says so, with how to set it; with
+  more, the log lists them. An Ecowitt.net error such as 40012, which is the same on every attempt,
+  is no longer tried three times.
+- --service-map (the driver file run directly) showed the default field map whatever the settings.
+  It now shows the map the service would use, from [EcowittHttpService] if there is one, else
+  [EcowittGateway] (with [[sources]], the --source gateway's), and says which.
+
+[2.1.7] – 25 November 2026
 [2.2.0] – unreleased
-====================
 
 Added
 -----

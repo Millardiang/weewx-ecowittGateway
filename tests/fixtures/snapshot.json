@@ -1,11 +1,11 @@
 {
 "cli": {
 "--active-map": {
-"digest": "917a5f10dc3f8668",
+"digest": "46feb2c15f1e0357",
 "lines": 122
 },
 "--active-map --no-sensor-map": {
-"digest": "917a5f10dc3f8668",
+"digest": "46feb2c15f1e0357",
 "lines": 122
 },
 "--active-map [down]": {
@@ -21,20 +21,20 @@
 "lines": 9
 },
 "--default-map": {
-"digest": "c3df40dbcf9166db",
-"lines": 375
+"digest": "3a194d218f80836f",
+"lines": 407
 },
 "--default-map [down]": {
-"digest": "c3df40dbcf9166db",
-"lines": 375
+"digest": "3a194d218f80836f",
+"lines": 407
 },
 "--default-map [null]": {
-"digest": "c3df40dbcf9166db",
-"lines": 375
+"digest": "3a194d218f80836f",
+"lines": 407
 },
 "--default-map [sparse]": {
-"digest": "c3df40dbcf9166db",
-"lines": 375
+"digest": "3a194d218f80836f",
+"lines": 407
 },
 "--driver-map": {
 "digest": "2f8aa7319e4ac001",
@@ -289,15 +289,15 @@
 "lines": 7
 },
 "--sensors": {
-"digest": "b14c1a25cd5de3fd",
+"digest": "cf24144872001462",
 "lines": 16
 },
 "--sensors --show-all-batt": {
-"digest": "b14c1a25cd5de3fd",
+"digest": "cf24144872001462",
 "lines": 16
 },
 "--sensors --unmask": {
-"digest": "b14c1a25cd5de3fd",
+"digest": "cf24144872001462",
 "lines": 16
 },
 "--sensors [down]": {
@@ -313,20 +313,20 @@
 "lines": 4
 },
 "--service-map": {
-"digest": "e36e430650868ac1",
-"lines": 377
+"digest": "7bb99602967a06b7",
+"lines": 409
 },
 "--service-map [down]": {
-"digest": "e36e430650868ac1",
-"lines": 377
+"digest": "7bb99602967a06b7",
+"lines": 409
 },
 "--service-map [null]": {
-"digest": "e36e430650868ac1",
-"lines": 377
+"digest": "7bb99602967a06b7",
+"lines": 409
 },
 "--service-map [sparse]": {
-"digest": "e36e430650868ac1",
-"lines": 377
+"digest": "7bb99602967a06b7",
+"lines": 409
 },
 "--sources": {
 "digest": "c48af96505dae87d",

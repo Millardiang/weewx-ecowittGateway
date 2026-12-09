@@ -480,6 +480,9 @@ DEFAULT_GROUPS = {
     'ch_soil.15.voltage': 'group_volt',
     'ch_soil.16.humidity': 'group_percent',
     'ch_soil.16.voltage': 'group_volt',
+    # WH52 (ch_ec, given the WH51's ch_soil channels): soil temperature and EC
+    **{f'ch_soil.{ch}.temp': 'group_temperature' for ch in range(1, 17)},
+    **{f'ch_soil.{ch}.ec': 'group_conductivity' for ch in range(1, 17)},
     'ch_temp.1.temp': 'group_temperature',
     'ch_temp.1.voltage': 'group_volt',
     'ch_temp.2.temp': 'group_temperature',
@@ -1285,6 +1288,9 @@ class HttpMapper(FieldMapper):
         'soilMoist14': 'ch_soil.14.humidity',
         'soilMoist15': 'ch_soil.15.humidity',
         'soilMoist16': 'ch_soil.16.humidity',
+        # WH52: soil temperature and EC (its moisture is soilMoistN)
+        **{f'soilTemp{ch}': f'ch_soil.{ch}.temp' for ch in range(1, 17)},
+        **{f'soilEC{ch}': f'ch_soil.{ch}.ec' for ch in range(1, 17)},
         'leafWet1': 'ch_leaf.1.humidity',
         'leafWet2': 'ch_leaf.2.humidity',
         'leafWet3': 'ch_leaf.3.humidity',
@@ -7672,6 +7678,7 @@ class EcowittHttpParser:
     # units the gateway reports some groups in whatever its settings
     default_device_units = {
         'group_volt': 'volt',
+        'group_conductivity': 'microsiemens_per_centimeter',
         'group_uv': 'uv_index',
         'group_percent': 'percent',
         'group_direction': 'degree_compass',
@@ -7702,7 +7709,8 @@ class EcowittHttpParser:
         'mph': 'mile_per_hour',
         'knots': 'knot',
         '%': 'percent',
-        'w/m2': 'watt_per_meter_squared'
+        'w/m2': 'watt_per_meter_squared',
+        'us/cm': 'microsiemens_per_centimeter',
     }
     # processor for each common_list id
     processor_fns = {
@@ -7863,7 +7871,29 @@ class EcowittHttpParser:
             except ProcessorError as e:
                 if weewx.debug or self.debug.parser or self.log_unknown_fields:
                     log.info("Error processing livedata group '%s': %s", group, e)
+        self._ec_to_soil(data)
         return flatten(data) if flatten_data else data
+
+    @staticmethod
+    def _ec_to_soil(data):
+        """WH52s (ch_ec) share the 16 soil channels with WH51s (ch_soil), and
+        get_sensors_info lists them as WH51s, so their readings are given the
+        ch_soil channel names (ch_soil.5.humidity, ch_soil.5.temp,
+        ch_soil.5.ec): soilMoistN and the WH51's sensor mapping cover both."""
+
+        ec = data.pop('ch_ec', None)
+        if not ec:
+            return
+        soil = data.setdefault('ch_soil', [])
+        by_channel = {sensor['channel']: sensor for sensor in soil}
+        for sensor in ec:
+            if sensor['channel'] in by_channel:
+                # a channel in both: the WH51 reading stays
+                for key, value in sensor.items():
+                    by_channel[sensor['channel']].setdefault(key, value)
+            else:
+                soil.append(sensor)
+        soil.sort(key=itemgetter('channel'))
 
     def parse_get_sensors_info(self, response, connected_only=DEFAULT_ONLY_REGISTERED_SENSORS, flatten_data=True):
         """get_sensors_info (all pages): the state of each sensor, by model and,
@@ -8209,6 +8239,16 @@ class EcowittHttpParser:
         """ch_soil (WH51): [{'channel': '1', 'name': 'Trough', 'battery': '5',
         'voltage': '1.60', 'humidity': '23%'}, ...]."""
         return self._channels(response, (('humidity', 'group_percent', 'int'),), required='humidity',
+                              voltage=True)
+
+    def process_ch_ec_array(self, response):
+        """ch_ec (WH52): [{'channel': '5', 'name': '', 'battery': '5',
+        'voltage': '', 'humidity': '26%', 'temp': '64.4', 'unit': 'F', 'ec':
+        '290 uS/cm'}, ...]. The temperature's unit is 'unit'; the others
+        are in their values."""
+        return self._channels(response, (('humidity', 'group_percent', 'int'),
+                                         ('temp', 'group_temperature', 'convert'),
+                                         ('ec', 'group_conductivity', 'convert')),
                               voltage=True)
 
     @staticmethod
@@ -9994,6 +10034,17 @@ def define_units():
     made through another driver or user/extensions.py.
     """
 
+    # group for electrical conductivity (WH52 soil EC), in µS/cm in every
+    # unit system, unless another extension has defined it
+    for system in (weewx.units.USUnits, weewx.units.MetricUnits, weewx.units.MetricWXUnits):
+        system.setdefault('group_conductivity', 'microsiemens_per_centimeter')
+    weewx.units.default_unit_format_dict.setdefault('microsiemens_per_centimeter', '%.0f')
+    weewx.units.default_unit_label_dict.setdefault('microsiemens_per_centimeter', ' µS/cm')
+    weewx.units.conversionDict.setdefault('millisiemens_per_centimeter', {}).setdefault(
+        'microsiemens_per_centimeter', lambda x: x * 1000.0)
+    weewx.units.conversionDict.setdefault('microsiemens_per_centimeter', {}).setdefault(
+        'millisiemens_per_centimeter', lambda x: x / 1000.0)
+
     # create group for depth
     weewx.units.USUnits['group_depth'] = 'foot2'
     weewx.units.MetricUnits['group_depth'] = 'mm2'
@@ -10550,7 +10601,7 @@ class DirectEcowittDevice:
                     'ws85.battery', 'ws85.signal', 'ws90.battery', 'ws90.signal'
                     ]
 
-    sensor_display_order = ('ws85', 'ws90', 'ws69', 'ws68', 'wh40', 'wh25',
+    sensor_display_order = ('ws85', 'ws90', 'wh69', 'wh68', 'wh40', 'wh25',
                             'wh26', 'ws80', 'wh57', 'wh41', 'wh55', 'wn31',
                             'wh51', 'wn34', 'wn35', 'wh54')
     def __init__(self, namespace, arg_parser, stn_dict, **kwargs):

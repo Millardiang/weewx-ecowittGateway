@@ -283,8 +283,9 @@ instead. (A driver that sends its own rain needs no [[[rain]]] rule.)
 Sensor map
 ----------
 
-Multi-channel sensors (WN31, WN34, WN35, WH41, WH51, WH54, WH55) can be fixed to a channel by sensor
-ID, so a sensor re-paired onto another channel (eg after a battery change) keeps its WeeWX fields:
+Multi-channel sensors (WN31, WN34, WN35, WH41, WH51/WH52, WH54, WH55) can be fixed to a channel by
+sensor ID, so a sensor re-paired onto another channel (eg after a battery change) keeps its WeeWX
+fields:
 
     [EcowittGateway] [[sensor_map]] C0FFEE = 3
 
@@ -433,9 +434,9 @@ Sensors with no signal
 ----------------------
 
 With ignore_no_signal = True in [EcowittGateway], the readings of a multi-channel sensor (WN31,
-WN34, WN35, WH41, WH51, WH54, WH55) are left out while the gateway reports its signal as 0, until it
-is heard again. Its signal, battery and ID are still reported. The log says when a sensor starts and
-stops being ignored. The default is False.
+WN34, WN35, WH41, WH51/WH52, WH54, WH55) are left out while the gateway reports its signal as 0,
+until it is heard again. Its signal, battery and ID are still reported. The log says when a sensor
+starts and stops being ignored. The default is False.
 
 gateway_online
 --------------
@@ -485,6 +486,15 @@ pressure instead (it needs outTemp and the station altitude):
 
 If barometer or relbarometer is set in your field map settings, the driver leaves barometer to them
 (and to WeeWX).
+
+Soil sensors (WH51, WH52). The WH51 measures soil moisture; the WH52 adds soil temperature and
+electrical conductivity (EC). The two share the gateway's 16 soil channels, so each channel's
+moisture is soilMoistN whichever sensor is on it, and a WH52 also gives soilTempN (°C or °F) and
+soilECN (µS/cm), N being the soil channel. The standard database has columns for soilMoist1–4 and
+soilTemp1–4; the others, and every soilECN, go to the additions database. The gateway lists a WH52
+as a WH51 in its sensor list, so its battery and signal are wh51_chN_batt and wh51_chN_sig, and the
+sensor map and ignore_no_signal treat it as one. The catchup gives a WH52's moisture where the SD
+card or Ecowitt.net has it with the WH51s', but not yet its temperature or EC.
 
 The additions database. With [[additions]] enable = True (the installer asks, default yes), the
 EcowittAdditions service archives the driver's fields of each archive record, live and catchup, that
@@ -578,13 +588,13 @@ longer fill; to remove them, stop WeeWX and drop them from the additions databas
 
 Battery and signal fields are named after the sensor, with the channel for multi-channel sensors:
 wh40_batt, ws90_sig, wn31_ch2_batt, wh51_ch3_sig, and _volt for a battery voltage (wh51_ch3_volt,
-ws90_volt, wh40_volt). The WS69 sensor array is wh69 (the name the gateway uses). The WH68's and
-WS80's battery voltages (wh68_volt, ws80_volt) come from the gateway's TCP API (port 45000), which
-GW2000 and GW3000 gateways answer as well as the HTTP API; the HTTP API gives only a level (0–5) for
-them. They are read every 5 minutes; if the TCP API doesn't answer, the log says so once and those
-two fields are left out. An early WH40 sends no battery data: the HTTP API gives a level of 0 with
-no voltage for it, the TCP API a fixed 1.6 V, so wh40_batt, wh40_volt and rainBatteryStatus have no
-value and weectl device --sensors shows battery: --.
+ws90_volt, wh40_volt). The WS69 sensor array is wh69 and the WS68 wind and solar sensor wh68 (the
+names the gateway uses). The WH68's and WS80's battery voltages (wh68_volt, ws80_volt) come from the
+gateway's TCP API (port 45000), which GW2000 and GW3000 gateways answer as well as the HTTP API; the
+HTTP API gives only a level (0–5) for them. They are read every 5 minutes; if the TCP API doesn't
+answer, the log says so once and those two fields are left out. An early WH40 sends no battery data:
+the HTTP API gives a level of 0 with no voltage for it, the TCP API a fixed 1.6 V, so wh40_batt,
+wh40_volt and rainBatteryStatus have no value and weectl device --sensors shows battery: --.
 
 Last lightning strike time (lightningdettime) comes from the TCP API too, where the gateway answers
 it: the HTTP API gives it as local time with no UTC offset, which isn't the offset in effect on the

@@ -3,6 +3,21 @@
 All notable changes to weewx-ecowittGateway are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- WH52 soil moisture, temperature and EC sensors. The gateway reports them in a live data array of
+  their own (`ch_ec`), which the driver skipped, so a WH52's readings were in neither the loop
+  packets nor `ecwLoop.json`. WH52s share the 16 soil channels with WH51s: a WH52's moisture is now
+  `soilMoistN`, as a WH51's on that channel, with `soilTempN` and `soilECN` (µS/cm, a new
+  `group_conductivity` unit group) beside it. The catchup doesn't give WH52 temperature or EC yet.
+
+### Fixed
+
+- `--sensors` listed the WS68 and WS69 (`wh68`, `wh69`) last instead of with the other outdoor
+  sensors.
+
 ## [2.3.0] – 8 December 2026
 
 ### Added

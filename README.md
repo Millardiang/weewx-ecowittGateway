@@ -222,7 +222,7 @@ This driver doesn't send `rain` itself, so they don't count rain twice: `rain` c
 
 ### Sensor map
 
-Multi-channel sensors (WN31, WN34, WN35, WH41, WH51, WH54, WH55) can be fixed to a channel by sensor
+Multi-channel sensors (WN31, WN34, WN35, WH41, WH51/WH52, WH54, WH55) can be fixed to a channel by sensor
 ID, so a sensor re-paired onto another channel (eg after a battery change) keeps its WeeWX fields:
 
     [EcowittGateway]
@@ -389,7 +389,7 @@ each field is logged; with `debug = 1`, every one. Fields WeeWX calculates later
 ### Sensors with no signal
 
 With `ignore_no_signal = True` in `[EcowittGateway]`, the readings of a multi-channel sensor (WN31,
-WN34, WN35, WH41, WH51, WH54, WH55) are left out while the gateway reports its signal as 0, until it
+WN34, WN35, WH41, WH51/WH52, WH54, WH55) are left out while the gateway reports its signal as 0, until it
 is heard again. Its signal, battery and ID are still reported. The log says when a sensor starts and stops being ignored. The default is `False`.
 
 ### gateway_online
@@ -442,6 +442,16 @@ altitude):
 
 If `barometer` or `relbarometer` is set in your field map settings, the driver leaves `barometer`
 to them (and to WeeWX).
+
+**Soil sensors (WH51, WH52).** The WH51 measures soil moisture; the WH52 adds soil temperature and
+electrical conductivity (EC). The two share the gateway's 16 soil channels, so each channel's
+moisture is `soilMoistN` whichever sensor is on it, and a WH52 also gives `soilTempN` (°C or °F)
+and `soilECN` (µS/cm), N being the soil channel. The standard database has columns for
+`soilMoist1`–`4` and `soilTemp1`–`4`; the others, and every `soilECN`, go to the additions
+database. The gateway lists a WH52 as a WH51 in its sensor list, so its battery and signal are
+`wh51_chN_batt` and `wh51_chN_sig`, and the sensor map and `ignore_no_signal` treat it as one. The
+catchup gives a WH52's moisture where the SD card or Ecowitt.net has it with the WH51s', but not
+yet its temperature or EC.
 
 **The additions database.** With `[[additions]] enable = True` (the installer asks, default yes),
 the `EcowittAdditions` service archives the driver's fields of each archive record, live and
@@ -532,8 +542,8 @@ longer fill; to remove them, stop WeeWX and drop them from the additions databas
 
 **Battery and signal fields** are named after the sensor, with the channel for multi-channel
 sensors: `wh40_batt`, `ws90_sig`, `wn31_ch2_batt`, `wh51_ch3_sig`, and `_volt` for a battery voltage
-(`wh51_ch3_volt`, `ws90_volt`, `wh40_volt`). The WS69 sensor array is `wh69` (the name the gateway
-uses). The WH68's and WS80's battery voltages (`wh68_volt`, `ws80_volt`) come from the gateway's TCP
+(`wh51_ch3_volt`, `ws90_volt`, `wh40_volt`). The WS69 sensor array is `wh69` and the WS68 wind
+and solar sensor `wh68` (the names the gateway uses). The WH68's and WS80's battery voltages (`wh68_volt`, `ws80_volt`) come from the gateway's TCP
 API (port 45000), which GW2000 and GW3000 gateways answer as well as the HTTP API; the HTTP API gives
 only a level (0–5) for them. They are read every 5 minutes; if the TCP API doesn't answer, the log
 says so once and those two fields are left out. An early WH40 sends no battery data: the HTTP API

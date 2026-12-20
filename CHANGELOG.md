@@ -3,6 +3,22 @@
 All notable changes to weewx-ecowittGateway are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [2.3.1] – 20 December 2026
+
+### Fixed
+
+- Catchup after an outage in which the network came back later than WeeWX (issue #31, edi-x):
+  - `max_tries` and `retry_wait` did nothing when the gateway couldn't be reached (`Network is
+    unreachable`, connection refused, connection timed out): the first failure ended it, as
+    `attempt 1 of 5` with no attempt 2, and `retry_wait` wasn't used for timeouts either. Now both
+    are, also by the catchup, which always used the defaults. While the gateway can't be reached,
+    WeeWX can take up to `max_tries` x `retry_wait` seconds for each thing it asks at startup.
+  - An SD card history file cut short by a lost connection was taken as complete, so its newest
+    records were missing with nothing in the log. It is now downloaded again (`[[catchup]] retries`).
+  - Losing the gateway just after the catchup started ended WeeWX. Now the error is logged.
+  - A catchup that can't start, or finds no records, is always logged, with the reason (before, only
+    with `debug`). `[[catchup]] source = none` logs nothing.
+
 ## [2.3.0] – 8 December 2026
 
 ### Added

@@ -26,9 +26,16 @@ PARTICULAR PURPOSE.  See the GNU General Public License for more details.
 You should have received a copy of the GNU General Public License along with
 this program.  If not, see https://www.gnu.org/licenses/.
 
-Version: 2.3.0
+Version: 2.3.1
 
 Revision History
+    2.3.1 (20 December 2026)
+        - max_tries and retry_wait are used when the gateway can't be reached
+          (the first failure ended it), also by the catchup (issue #31)
+        - an SD card history file cut short by a lost connection is downloaded
+          again, not taken as complete
+        - losing the gateway once the catchup has started no longer ends WeeWX
+        - a catchup that can't start, or finds no records, is always logged
     2.3.0 (8 December 2026)
         - catchup into an empty database with several gateways (as with one);
           [[catchup]] start: where a catchup into an empty database starts
@@ -180,6 +187,7 @@ import calendar
 import collections
 import csv
 import datetime
+import http.client
 import io
 import json
 import logging
@@ -222,7 +230,7 @@ log = logging.getLogger(__name__)
 
 
 DRIVER_NAME = 'EcowittGateway'
-DRIVER_VERSION = '2.3.0'
+DRIVER_VERSION = '2.3.1'
 # config section used by ecowitt_http.py; read if there is no [EcowittGateway]
 LEGACY_DRIVER_NAME = 'EcowittHttp'
 # this module, as WeeWX loads it
@@ -2847,6 +2855,8 @@ class GatewaySource:
         # between tries
         max_tries = weeutil.weeutil.to_int(config.get('max_tries', DEFAULT_MAX_TRIES))
         retry_wait = weeutil.weeutil.to_int(config.get('retry_wait', DEFAULT_RETRY_WAIT))
+        # (the catchup has a device object of its own)
+        self.max_tries, self.retry_wait = max_tries, retry_wait
         # the socket timeout to be used
         self.url_timeout = weeutil.weeutil.to_int(config.get('url_timeout', DEFAULT_URL_TIMEOUT))
         # the device IP address
@@ -3185,6 +3195,8 @@ class GatewaySource:
                                             max_retries=self.catchup_retries,
                                             file_port=self.catchup_file_port,
                                             url_timeout=self.url_timeout,
+                                            max_tries=self.max_tries,
+                                            retry_wait=self.retry_wait,
                                             driver_debug=self.driver_debug)
             except weewx.ViolatedPrecondition as e:
                 raise CatchupObjectError from e
@@ -3198,9 +3210,12 @@ class GatewaySource:
         if source in ('either', 'both'):
             try:
                 return device()
-            except CatchupObjectError:
-                pass
-            return net()
+            except CatchupObjectError as e:
+                device_error = e
+            try:
+                return net()
+            except CatchupObjectError as e:
+                raise CatchupObjectError(f'{device_error}; Ecowitt.net: {e}') from e
         if source == 'net':
             return net()
         if source == 'device':
@@ -3219,7 +3234,9 @@ class GatewaySource:
         try:
             catchup_obj = self.catchup_factory()
         except CatchupObjectError as e:
-            if self.driver_debug.catchup:
+            # (always logged, unless switched off: live data is saved from now
+            # on, and later catchups only start after it, so a gap stays)
+            if self.driver_debug.catchup or (self.catchup_source or 'either').lower() != 'none':
                 log.info('%s: no catchup: %s', self.label, e)
             return
         where = 'the SD card' if isinstance(catchup_obj, EcowittDeviceCatchup) else 'Ecowitt.net'
@@ -3264,7 +3281,7 @@ class GatewaySource:
         if count:
             log.info('%s: Catchup: %d record(s) from %s, %s to %s', self.label, count, where,
                      timestamp_to_string(first), timestamp_to_string(last))
-        elif self.driver_debug.catchup or weewx.debug > 0:
+        else:
             log.info('%s: Catchup: no records from %s after %s', self.label, where,
                      timestamp_to_string(since_ts) if since_ts else 'the start')
 
@@ -6096,7 +6113,11 @@ class EcowittDeviceCatchup:
         self.url_timeout = weeutil.weeutil.to_int(options.get('url_timeout',
                                                               DEFAULT_URL_TIMEOUT))
         self.device = EcowittDevice(ip_address=self.ip_address,
-                                    url_timeout=self.url_timeout)
+                                    url_timeout=self.url_timeout,
+                                    max_tries=weeutil.weeutil.to_int(options.get('max_tries',
+                                                                                 DEFAULT_MAX_TRIES)),
+                                    retry_wait=weeutil.weeutil.to_int(options.get('retry_wait',
+                                                                                  DEFAULT_RETRY_WAIT)))
         # save the device unit system to be used, if not specified use the default
         self.unit_system = weeutil.weeutil.to_int(options.get('unit_system',
                                                               DEFAULT_UNIT_SYSTEM))
@@ -6116,9 +6137,9 @@ class EcowittDeviceCatchup:
         # support locally stored history data files.
         try:
             _ = self.device.get_sdmmc_info_data()
-        except (DeviceIOError, ParseError):
+        except (DeviceIOError, ParseError) as e:
             raise CatchupObjectError(f"{self.device.model} at '{self.ip_address}' does "
-                                     f"not appear to support HTTP API based catchup")
+                                     f"not appear to support HTTP API based catchup ({e})")
         self.driver_debug = options.get('driver_debug', DebugOptions())
         # obtain a suitable Mapper object to map the SD card history data, the
         # default map is what we want so pass an empty config
@@ -6149,7 +6170,7 @@ class EcowittDeviceCatchup:
             sdmmc_info = self.device.get_sdmmc_info_data()
         except (DeviceIOError, ParseError) as e:
             raise CatchupObjectError(f"{self.device.model} at '{self.ip_address}' does "
-                                     f"not appear to support HTTP API based catchup")
+                                     f"not appear to support HTTP API based catchup ({e})")
         files = self.get_file_list(sdmmc_info, start_ts)
         try:
             interval = int(sdmmc_info['info']['Interval'])
@@ -6517,8 +6538,12 @@ class EcowittDeviceCatchup:
         """Attempt to obtain a file from a device with retries.
 
         Used to obtain history data files from devices that support local
-        storage of history data files. Returns the file contents or raises a
-        DeviceIOError if the file cannot be opened.
+        storage of history data files. Returns the file contents (a file-like
+        object) or raises a DeviceIOError if the file cannot be read. The whole
+        file is read here: a file cut short by a lost connection is an error,
+        and tried again, where readlines() on the response would give the lines
+        received so far as if that was all (issue #31: the newest records are
+        at the end of the file).
         """
 
         # (ecowitt_http.py 0.1.0a28 appended ':81' to ip_address, so an
@@ -6527,8 +6552,9 @@ class EcowittDeviceCatchup:
         url = sd_file_url(self.ip_address, file_name, self.file_port)
         for attempt in range(max(1, self.max_catchup_retries)):
             try:
-                response = urllib.request.urlopen(url, timeout=self.url_timeout)
-            except urllib.error.URLError as e:
+                with urllib.request.urlopen(url, timeout=self.url_timeout) as response:
+                    return io.BytesIO(response.read())
+            except (OSError, http.client.HTTPException) as e:
                 if attempt < self.max_catchup_retries - 1:
                     log.debug("Failed to obtain file '%s' after %d attempts: %s",
                               file_name, attempt + 1, e)
@@ -6539,8 +6565,6 @@ class EcowittDeviceCatchup:
                     _msg = f"Failed to obtain file '{file_name}' after {attempt + 1} attempts: {e}"
                     log.error(_msg)
                     raise DeviceIOError(_msg)
-            else:
-                return response
 
     @staticmethod
     def get_file_list(sd_info, start_ts=None):
@@ -6871,7 +6895,7 @@ class EcowittHttpDriver(weewx.drivers.AbstractDevice, EcowittCommon):
                     log.info('genArchiveRecords: Yielding archive '
                              'record %s' % timestamp_to_string(rec['dateTime']))
                 yield rec
-        except (DeviceIOError, OSError, InvalidApiResponseError) as e:
+        except (DeviceIOError, OSError, InvalidApiResponseError, CatchupObjectError) as e:
             # (Ecowitt.net unreachable, or an error such as 40012 for a MAC
             # address it doesn't know: WeeWX ended, issue #28) the catchup
             # stops; live data carries on
@@ -6896,7 +6920,7 @@ class EcowittHttpDriver(weewx.drivers.AbstractDevice, EcowittCommon):
                 # (an empty database: each gateway's [[catchup]] start, else
                 # everything, see GatewaySource.history())
                 records = list(source.history(since_ts=None if lastgood_ts is None else lastgood_ts - interval))
-            except (DeviceIOError, OSError, InvalidApiResponseError) as e:
+            except (DeviceIOError, OSError, InvalidApiResponseError, CatchupObjectError) as e:
                 log.error('%s: genArchiveRecords: History access error: %s', source.label, e)
                 continue
             if records:
@@ -7081,6 +7105,9 @@ class EcowittHttpCollector(Collector):
         # EcowittDevice (local HTTP API) or an EcowittTcpDevice (GW1000 TCP
         # API). If the API cannot be determined because the device cannot be
         # contacted, it is determined again when data is next requested.
+        # (stopping: shutdown() ends a wait between attempts)
+        self.stopping = threading.Event()
+
         def _make_device():
             return make_device(ip_address, api=api, tcp_port=tcp_port,
                                unit_system=unit_system,
@@ -7089,7 +7116,8 @@ class EcowittHttpCollector(Collector):
                                url_timeout=url_timeout,
                                show_battery=show_battery,
                                log_unknown_fields=log_unknown_fields,
-                               debug=debug)
+                               debug=debug,
+                               stopping=self.stopping)
         self.make_device = _make_device
         self.device = self.make_device()
 
@@ -7249,6 +7277,7 @@ class EcowittHttpCollector(Collector):
 
         try:
             self.thread = EcowittHttpCollector.CollectorThread(self)
+            self.stopping.clear()
             self.collect_data = True
             self.thread.daemon = True
             self.thread.name = 'EcowittHttpCollectorThread'
@@ -7266,6 +7295,7 @@ class EcowittHttpCollector(Collector):
         # we only need do something if a thread exists
         if self.thread:
             self.collect_data = False
+            self.stopping.set()
             # terminate the thread
             self.thread.join(10.0)
             if self.thread.is_alive():
@@ -7327,8 +7357,12 @@ class EcowittHttpApi:
     def __init__(self, ip_address,
                  max_tries=DEFAULT_MAX_TRIES,
                  retry_wait=DEFAULT_RETRY_WAIT,
-                 timeout=DEFAULT_URL_TIMEOUT):
+                 timeout=DEFAULT_URL_TIMEOUT,
+                 stopping=None):
         """Initialise an EcowittHttpApi object."""
+
+        # set when the collector shuts down: ends a wait between attempts
+        self.stopping = stopping or threading.Event()
 
         # the IP address to be used (stored as a string)
         self.ip_address = ip_address
@@ -7342,14 +7376,27 @@ class EcowittHttpApi:
         # off while contact is lost, see EcowittDevice.log_failures)
         self.log_failures = True
 
+    def wait_to_retry(self, attempt):
+        """Wait retry_wait seconds after a failed attempt (counted from 0).
+
+        Returns False, without waiting, if it was the last attempt, or if the
+        collector is shutting down."""
+
+        if attempt >= self.max_tries - 1:
+            return False
+        return not self.stopping.wait(self.retry_wait or 0)
+
     def request(self, command_str, data=None, headers=None, rename=True):
         """Send a HTTP request to the device and return the response.
 
         Create a HTTP request with optional data and headers. Send the HTTP
         request to the device as a GET request, obtain the response and return
         the JSON deserialized response is returned. If the response cannot be
-        deserialized the value None is returned. URL or timeout errors are
-        logged and raised.
+        deserialized the value None is returned. After a URL or timeout error
+        (no network, connection refused ...) the request is sent again, up to
+        max_tries attempts retry_wait seconds apart; the last error is raised.
+        A HTTP error status is an answer from the device, so it is raised at
+        once.
 
         command_str: a string containing the command to be sent,
                      eg: 'get_livedata_info'
@@ -7393,15 +7440,21 @@ class EcowittHttpApi:
                     if weewx.debug >= 2:
                         log.debug('Failed to get device data on attempt %d of %d' % (attempt +1,
                                                                                      self.max_tries))
+                    if self.stopping.is_set():
+                        raise
+                    self.wait_to_retry(attempt)
                 except urllib.error.URLError as e:
-                    # we encountered an error, log the error and raise it (as an
-                    # error only while failures are logged: ecowitt_http.py
-                    # logged it at every poll while contact was lost)
+                    # we encountered an error, log the error (as an error only
+                    # while failures are logged: ecowitt_http.py logged it at
+                    # every poll while contact was lost) and try again, or
+                    # raise it after the last attempt. (It was raised on the
+                    # first, whatever max_tries: issue #31)
                     log_error = log.error if self.log_failures else log.debug
                     log_error('Failed to get device data on attempt %d of %d' % (attempt + 1,
                                                                                  self.max_tries))
                     log_error('   **** %s' % e)
-                    raise
+                    if isinstance(e, urllib.error.HTTPError) or not self.wait_to_retry(attempt):
+                        raise
                 else:
                     # our attempt was successful, break out of the for loop
                     break
@@ -9067,7 +9120,8 @@ class EcowittDevice:
                  show_battery=DEFAULT_FILTER_BATTERY,
                  log_unknown_fields=False,
                  debug=DebugOptions(),
-                 tcp_port=DEFAULT_TCP_PORT):
+                 tcp_port=DEFAULT_TCP_PORT,
+                 stopping=None):
         """Initialise an EcowittDevice object."""
 
         # dow we have a non-None IP address, we cannot continue unless we have
@@ -9077,7 +9131,8 @@ class EcowittDevice:
         self.api = EcowittHttpApi(ip_address=ip_address,
                                   max_tries=max_tries,
                                   retry_wait=retry_wait,
-                                  timeout=url_timeout)
+                                  timeout=url_timeout,
+                                  stopping=stopping)
         self.parser = EcowittHttpParser(unit_system=unit_system,
                                         show_battery=show_battery,
                                         log_unknown_fields=log_unknown_fields,

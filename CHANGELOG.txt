@@ -4,7 +4,26 @@ CHANGELOG
 All notable changes to weewx-ecowittGateway are recorded here. Versions follow Semantic Versioning
 (https://semver.org/).
 
+[2.3.1] – 20 December 2026
+==========================
+
+Fixed
+-----
+
+- Catchup after an outage in which the network came back later than WeeWX (issue #31, edi-x):
+  - max_tries and retry_wait did nothing when the gateway couldn't be reached (Network is
+    unreachable, connection refused, connection timed out): the first failure ended it, as attempt 1
+    of 5 with no attempt 2, and retry_wait wasn't used for timeouts either. Now both are, also by
+    the catchup, which always used the defaults. While the gateway can't be reached, WeeWX can take
+    up to max_tries x retry_wait seconds for each thing it asks at startup.
+  - An SD card history file cut short by a lost connection was taken as complete, so its newest
+    records were missing with nothing in the log. It is now downloaded again ([[catchup]] retries).
+  - Losing the gateway just after the catchup started ended WeeWX. Now the error is logged.
+  - A catchup that can't start, or finds no records, is always logged, with the reason (before, only
+    with debug). [[catchup]] source = none logs nothing.
+
 [2.3.0] – 8 December 2026
+=========================
 
 Added
 -----
@@ -12,6 +31,13 @@ Added
 - exclude in [[mqtt]] (issue #29, mKainzbauer): fields that are never published to MQTT, in any
   format (exclude = inTemp, inHumidity, for privacy on a shared or public broker). The loop packets,
   ecwLoop.json and the database keep them. Without exclude nothing changes.
+
+[2.2.0] – unreleased
+====================
+
+Added
+-----
+
 - Catchup into an empty database. With several gateways ([[sources]]) the catchup gave up with
   Catchup: the database is empty, so there is nothing to catch up. Now, as with one gateway, it
   imports everything the catchup source has (every SD card history file, or 90 days from
@@ -51,30 +77,6 @@ Fixed
   the account: with only one, its MAC address is used and the log says so, with how to set it; with
   more, the log lists them. An Ecowitt.net error such as 40012, which is the same on every attempt,
   is no longer tried three times.
-- --service-map (the driver file run directly) showed the default field map whatever the settings.
-  It now shows the map the service would use, from [EcowittHttpService] if there is one, else
-  [EcowittGateway] (with [[sources]], the --source gateway's), and says which.
-
-[2.1.7] – 25 November 2026
-[2.2.0] – unreleased
-
-Added
------
-
-- Catchup into an empty database. With several gateways ([[sources]]) the catchup gave up with
-  Catchup: the database is empty, so there is nothing to catch up. Now, as with one gateway, it
-  imports everything the catchup source has (every SD card history file, or 90 days from
-  Ecowitt.net), so a station's history goes into a new WeeWX database. New start in [[catchup]]
-  (2025-01-01, 2025-01-01 14:30): where a catchup into an empty database starts. It isn't used once
-  the database has records. The log says where the catchup started.
-- README: how to keep sensors paired to different gateways in fields of their own (each gateway's
-  [[[[field_map_extensions]]]] in [[sources]]), and how to run the driver and the service together,
-  each with its own gateway ([EcowittHttpService], which the service reads before [EcowittGateway]).
-  Both already worked, but neither was documented.
-
-Fixed
------
-
 - --service-map (the driver file run directly) showed the default field map whatever the settings.
   It now shows the map the service would use, from [EcowittHttpService] if there is one, else
   [EcowittGateway] (with [[sources]], the --source gateway's), and says which.

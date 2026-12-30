@@ -3,6 +3,19 @@
 All notable changes to weewx-ecowittGateway are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [2.3.2] – 30 December 2026
+
+### Fixed
+
+- No readings at all from a WH52 soil moisture, temperature and EC sensor (Remy: GW2000A V3.3.3,
+  after upgrading from 1.0). The gateway gives a WH52's readings in a block of their own (`ch_ec`),
+  which weewx-EcowittGateway 1.0 read but 2.0.0 to 2.3.1 skipped, so even the WH52's moisture was
+  missing. Now its moisture and battery voltage are `soilMoistN` and `wh51_chN_volt`, as for a WH51
+  on the same channel (the gateway lists a WH52 as a WH51), and its soil temperature and EC are
+  `soilmTempN` and `soilECN` (µS/cm), the names 1.0 used, live and in catchup records (SD card
+  columns `SoilTemp CHN` and `SoilEC CHN`; Ecowitt.net). An EC of 4095 (no reading) is no value.
+  `[[sensor_map]]` moves all of a WH52's readings. README: "WH52 soil sensor".
+
 ## [2.3.1] – 20 December 2026
 
 ### Fixed

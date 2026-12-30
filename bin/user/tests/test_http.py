@@ -1399,7 +1399,9 @@ class HttpParserTestCase(unittest.TestCase):
         'mph': 'mile_per_hour',
         'knots': 'knot',
         '%': 'percent',
-        'w/m2': 'watt_per_meter_squared'
+        'w/m2': 'watt_per_meter_squared',
+        'us/cm': 'micro_siemens_per_centimeter',
+        'µs/cm': 'micro_siemens_per_centimeter'
     }
     # processor function lookup for common_list observations
     c_list_fns = {

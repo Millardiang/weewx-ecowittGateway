@@ -1,7 +1,7 @@
 WEEWX-ECOWITTGATEWAY
 ====================
 
-Version: 2.3.1 · WeeWX driver and service for Ecowitt gateways and consoles (local HTTP API, or the
+Version: 2.3.2 · WeeWX driver and service for Ecowitt gateways and consoles (local HTTP API, or the
 TCP API for the GW1000)
 
 weewx-ecowittGateway is built on Gary Roderick's Ecowitt local HTTP API driver (ecowitt_http.py
@@ -77,18 +77,18 @@ Installation as a WeeWX driver
 
     For WeeWX package installs:
 
-        weectl extension install weewx-ecowittGateway-2.3.1.zip
+        weectl extension install weewx-ecowittGateway-2.3.2.zip
 
     For WeeWX pip installs the Python virtual environment must be activated before the extension is
     installed:
 
-        source ~/weewx-venv/bin/activate weectl extension install weewx-ecowittGateway-2.3.1.zip
+        source ~/weewx-venv/bin/activate weectl extension install weewx-ecowittGateway-2.3.2.zip
 
     For WeeWX installs from git the Python virtual environment must be activated before the
     extension is installed:
 
         source ~/weewx-venv/bin/activate python3 ~/weewx/src/weectl.py extension install
-        weewx-ecowittGateway-2.3.1.zip
+        weewx-ecowittGateway-2.3.2.zip
 
     The installer asks for the device IP address (and checks it), whether to use the device as the
     station driver or as a service, which rain gauge WeeWX rain comes from, and the optional
@@ -283,8 +283,9 @@ instead. (A driver that sends its own rain needs no [[[rain]]] rule.)
 Sensor map
 ----------
 
-Multi-channel sensors (WN31, WN34, WN35, WH41, WH51, WH54, WH55) can be fixed to a channel by sensor
-ID, so a sensor re-paired onto another channel (eg after a battery change) keeps its WeeWX fields:
+Multi-channel sensors (WN31, WN34, WN35, WH41, WH51/WH52, WH54, WH55) can be fixed to a channel by
+sensor ID, so a sensor re-paired onto another channel (eg after a battery change) keeps its WeeWX
+fields:
 
     [EcowittGateway] [[sensor_map]] C0FFEE = 3
 
@@ -576,6 +577,16 @@ longer fill; to remove them, stop WeeWX and drop them from the additions databas
 
     weectl database drop-columns mqtt_attic_temp lake_level --binding=ecowitt_binding
 
+WH52 soil sensor (moisture, temperature and EC). The gateway puts a WH52 on its soil moisture
+channels and lists it as a WH51, so its moisture is soilMoistN and its battery and signal
+wh51_chN_volt, wh51_chN_batt and wh51_chN_sig, as for a WH51 on channel N. Its soil temperature is
+soilmTempN and its electrical conductivity soilECN (µS/cm; no value while the sensor gives 4095, out
+of the soil), the names weewx-EcowittGateway 1.0 used. wview_extended has no columns for these two:
+add them (weectl database add-column soilmTemp1 --type=REAL, and soilEC1), or store them in the
+additions database, or rename them with [[field_map_extensions]] (soilTemp5 = ch_ec.1.temp) where
+the skin expects another name. The [[sensor_map]] moves all three readings together. Versions 2.0.0
+to 2.3.2 gave no readings at all for a WH52.
+
 Battery and signal fields are named after the sensor, with the channel for multi-channel sensors:
 wh40_batt, ws90_sig, wn31_ch2_batt, wh51_ch3_sig, and _volt for a battery voltage (wh51_ch3_volt,
 ws90_volt, wh40_volt). The WS69 sensor array is wh69 (the name the gateway uses). The WH68's and
@@ -820,7 +831,7 @@ Every installer question can be answered with an ECOWITT_* environment variable,
 be scripted (for example in a Vagrant or Ansible provisioner):
 
     sudo ECOWITT_NO_PROMPT=yes ECOWITT_IP_ADDRESS=192.168.1.100 ECOWITT_MODE=driver \ weectl
-    extension install --yes weewx-ecowittGateway-2.3.1.zip
+    extension install --yes weewx-ecowittGateway-2.3.2.zip
 
 Questions without a variable take their default (the existing setting where there is one), and the
 installer prints each answer and where it came from. A variable with a value the installer cannot

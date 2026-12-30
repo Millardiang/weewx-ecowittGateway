@@ -26,9 +26,12 @@ PARTICULAR PURPOSE.  See the GNU General Public License for more details.
 You should have received a copy of the GNU General Public License along with
 this program.  If not, see https://www.gnu.org/licenses/.
 
-Version: 2.3.1
+Version: 2.3.2
 
 Revision History
+    2.3.2 (30 December 2026)
+        - WH52 soil sensor: the ch_ec live data (skipped since 2.0.0) gives
+          soilMoistN, wh51_chN_volt, soilmTempN and soilECN (as 1.0.x did)
     2.3.1 (20 December 2026)
         - max_tries and retry_wait are used when the gateway can't be reached
           (the first failure ended it), also by the catchup (issue #31)
@@ -230,7 +233,7 @@ log = logging.getLogger(__name__)
 
 
 DRIVER_NAME = 'EcowittGateway'
-DRIVER_VERSION = '2.3.1'
+DRIVER_VERSION = '2.3.2'
 # config section used by ecowitt_http.py; read if there is no [EcowittGateway]
 LEGACY_DRIVER_NAME = 'EcowittHttp'
 # this module, as WeeWX loads it
@@ -488,6 +491,38 @@ DEFAULT_GROUPS = {
     'ch_soil.15.voltage': 'group_volt',
     'ch_soil.16.humidity': 'group_percent',
     'ch_soil.16.voltage': 'group_volt',
+    'ch_ec.1.temp': 'group_temperature',
+    'ch_ec.1.ec': 'group_usiecm',
+    'ch_ec.2.temp': 'group_temperature',
+    'ch_ec.2.ec': 'group_usiecm',
+    'ch_ec.3.temp': 'group_temperature',
+    'ch_ec.3.ec': 'group_usiecm',
+    'ch_ec.4.temp': 'group_temperature',
+    'ch_ec.4.ec': 'group_usiecm',
+    'ch_ec.5.temp': 'group_temperature',
+    'ch_ec.5.ec': 'group_usiecm',
+    'ch_ec.6.temp': 'group_temperature',
+    'ch_ec.6.ec': 'group_usiecm',
+    'ch_ec.7.temp': 'group_temperature',
+    'ch_ec.7.ec': 'group_usiecm',
+    'ch_ec.8.temp': 'group_temperature',
+    'ch_ec.8.ec': 'group_usiecm',
+    'ch_ec.9.temp': 'group_temperature',
+    'ch_ec.9.ec': 'group_usiecm',
+    'ch_ec.10.temp': 'group_temperature',
+    'ch_ec.10.ec': 'group_usiecm',
+    'ch_ec.11.temp': 'group_temperature',
+    'ch_ec.11.ec': 'group_usiecm',
+    'ch_ec.12.temp': 'group_temperature',
+    'ch_ec.12.ec': 'group_usiecm',
+    'ch_ec.13.temp': 'group_temperature',
+    'ch_ec.13.ec': 'group_usiecm',
+    'ch_ec.14.temp': 'group_temperature',
+    'ch_ec.14.ec': 'group_usiecm',
+    'ch_ec.15.temp': 'group_temperature',
+    'ch_ec.15.ec': 'group_usiecm',
+    'ch_ec.16.temp': 'group_temperature',
+    'ch_ec.16.ec': 'group_usiecm',
     'ch_temp.1.temp': 'group_temperature',
     'ch_temp.1.voltage': 'group_volt',
     'ch_temp.2.temp': 'group_temperature',
@@ -1293,6 +1328,39 @@ class HttpMapper(FieldMapper):
         'soilMoist14': 'ch_soil.14.humidity',
         'soilMoist15': 'ch_soil.15.humidity',
         'soilMoist16': 'ch_soil.16.humidity',
+        # WH52 soil temperature and EC (the names weewx-EcowittGateway 1.0 used)
+        'soilmTemp1': 'ch_ec.1.temp',
+        'soilmTemp2': 'ch_ec.2.temp',
+        'soilmTemp3': 'ch_ec.3.temp',
+        'soilmTemp4': 'ch_ec.4.temp',
+        'soilmTemp5': 'ch_ec.5.temp',
+        'soilmTemp6': 'ch_ec.6.temp',
+        'soilmTemp7': 'ch_ec.7.temp',
+        'soilmTemp8': 'ch_ec.8.temp',
+        'soilmTemp9': 'ch_ec.9.temp',
+        'soilmTemp10': 'ch_ec.10.temp',
+        'soilmTemp11': 'ch_ec.11.temp',
+        'soilmTemp12': 'ch_ec.12.temp',
+        'soilmTemp13': 'ch_ec.13.temp',
+        'soilmTemp14': 'ch_ec.14.temp',
+        'soilmTemp15': 'ch_ec.15.temp',
+        'soilmTemp16': 'ch_ec.16.temp',
+        'soilEC1': 'ch_ec.1.ec',
+        'soilEC2': 'ch_ec.2.ec',
+        'soilEC3': 'ch_ec.3.ec',
+        'soilEC4': 'ch_ec.4.ec',
+        'soilEC5': 'ch_ec.5.ec',
+        'soilEC6': 'ch_ec.6.ec',
+        'soilEC7': 'ch_ec.7.ec',
+        'soilEC8': 'ch_ec.8.ec',
+        'soilEC9': 'ch_ec.9.ec',
+        'soilEC10': 'ch_ec.10.ec',
+        'soilEC11': 'ch_ec.11.ec',
+        'soilEC12': 'ch_ec.12.ec',
+        'soilEC13': 'ch_ec.13.ec',
+        'soilEC14': 'ch_ec.14.ec',
+        'soilEC15': 'ch_ec.15.ec',
+        'soilEC16': 'ch_ec.16.ec',
         'leafWet1': 'ch_leaf.1.humidity',
         'leafWet2': 'ch_leaf.2.humidity',
         'leafWet3': 'ch_leaf.3.humidity',
@@ -1698,6 +1766,38 @@ class SdMapper(FieldMapper):
         'ch_soil.14.humidity': 'SoilMoisture CH14',
         'ch_soil.15.humidity': 'SoilMoisture CH15',
         'ch_soil.16.humidity': 'SoilMoisture CH16',
+        'ch_ec.1.temp': 'SoilTemp CH1',
+        'ch_ec.1.ec': 'SoilEC CH1',
+        'ch_ec.2.temp': 'SoilTemp CH2',
+        'ch_ec.2.ec': 'SoilEC CH2',
+        'ch_ec.3.temp': 'SoilTemp CH3',
+        'ch_ec.3.ec': 'SoilEC CH3',
+        'ch_ec.4.temp': 'SoilTemp CH4',
+        'ch_ec.4.ec': 'SoilEC CH4',
+        'ch_ec.5.temp': 'SoilTemp CH5',
+        'ch_ec.5.ec': 'SoilEC CH5',
+        'ch_ec.6.temp': 'SoilTemp CH6',
+        'ch_ec.6.ec': 'SoilEC CH6',
+        'ch_ec.7.temp': 'SoilTemp CH7',
+        'ch_ec.7.ec': 'SoilEC CH7',
+        'ch_ec.8.temp': 'SoilTemp CH8',
+        'ch_ec.8.ec': 'SoilEC CH8',
+        'ch_ec.9.temp': 'SoilTemp CH9',
+        'ch_ec.9.ec': 'SoilEC CH9',
+        'ch_ec.10.temp': 'SoilTemp CH10',
+        'ch_ec.10.ec': 'SoilEC CH10',
+        'ch_ec.11.temp': 'SoilTemp CH11',
+        'ch_ec.11.ec': 'SoilEC CH11',
+        'ch_ec.12.temp': 'SoilTemp CH12',
+        'ch_ec.12.ec': 'SoilEC CH12',
+        'ch_ec.13.temp': 'SoilTemp CH13',
+        'ch_ec.13.ec': 'SoilEC CH13',
+        'ch_ec.14.temp': 'SoilTemp CH14',
+        'ch_ec.14.ec': 'SoilEC CH14',
+        'ch_ec.15.temp': 'SoilTemp CH15',
+        'ch_ec.15.ec': 'SoilEC CH15',
+        'ch_ec.16.temp': 'SoilTemp CH16',
+        'ch_ec.16.ec': 'SoilEC CH16',
         'ch_leak.1.status': 'Water CH1',
         'ch_leak.2.status': 'Water CH2',
         'ch_leak.3.status': 'Water CH3',
@@ -1802,7 +1902,7 @@ class SdMapper(FieldMapper):
 # feeds)
 SENSOR_GROUPS = {'wn31': (8, ('ch_aisle',)), 'wn34': (8, ('ch_temp',)),
                  'wn35': (8, ('ch_leaf',)), 'wh41': (4, ('ch_pm25',)),
-                 'wh51': (16, ('ch_soil',)), 'wh54': (4, ('ch_lds',)),
+                 'wh51': (16, ('ch_soil', 'ch_ec')), 'wh54': (4, ('ch_lds',)),
                  'wh55': (4, ('ch_leak',))}
 # the model that feeds each live data group
 _GROUP_MODEL = {group: model for model, (_, groups) in SENSOR_GROUPS.items()
@@ -5564,6 +5664,9 @@ class EcowittNetCatchup(Catchup):
         **{f'temp_and_humidity_ch{i}': {'temperature': f'ch_aisle.{i}.temp',
                                         'humidity': f'ch_aisle.{i}.humidity'} for i in range(1, 9)},
         **{f'soil_ch{i}': {'soilmoisture': f'ch_soil.{i}.humidity'} for i in range(1, 17)},
+        **{f'ch_soil_ec_temp_hum{i}': {'soilmoisture': f'ch_soil.{i}.humidity',
+                                       'temperature': f'ch_ec.{i}.temp',
+                                       'ec': f'ch_ec.{i}.ec'} for i in range(1, 17)},
         **{f'temp_ch{i}': {'temperature': f'ch_temp.{i}.temp'} for i in range(1, 9)},
         **{f'leaf_ch{i}': {'leaf_wetness': f'ch_leaf.{i}.humidity'} for i in range(1, 9)},
         # battery voltages
@@ -6085,7 +6188,8 @@ class EcowittDeviceCatchup:
                               'heatindex5', 'heatindex6', 'heatindex7', 'heatindex8',
                               'ch_temp.1.temp', 'ch_temp.2.temp', 'ch_temp.3.temp', 'ch_temp.4.temp',
                               'ch_temp.5.temp', 'ch_temp.6.temp', 'ch_temp.7.temp', 'ch_temp.8.temp',
-                              'co2.temperature'),
+                              'co2.temperature',
+                              *(f'ch_ec.{n}.temp' for n in range(1, 17))),
         'group_speed' : ('common_list.0x0B.val', 'common_list.0x0C.val'),
         'group_pressure': ('wh25.abs', 'wh25.rel', 'common_list.5.val'),
         'group_rain': ('rain.0x0D.val', 'rain.0x10.val', 'rain.0x11.val', 'rain.0x12.val',
@@ -7730,7 +7834,8 @@ class EcowittHttpParser:
         'group_direction': 'degree_compass',
         'group_fraction': 'ppm',
         'group_concentration': 'microgram_per_meter_cubed',
-        'group_boolean': 'boolean'
+        'group_boolean': 'boolean',
+        'group_usiecm': 'micro_siemens_per_centimeter'
     }
     # WeeWX unit for each (lower case) Ecowitt unit string
     unit_lookup = {
@@ -7755,7 +7860,9 @@ class EcowittHttpParser:
         'mph': 'mile_per_hour',
         'knots': 'knot',
         '%': 'percent',
-        'w/m2': 'watt_per_meter_squared'
+        'w/m2': 'watt_per_meter_squared',
+        'us/cm': 'micro_siemens_per_centimeter',
+        'µs/cm': 'micro_siemens_per_centimeter'
     }
     # processor for each common_list id
     processor_fns = {
@@ -7916,6 +8023,9 @@ class EcowittHttpParser:
             except ProcessorError as e:
                 if weewx.debug or self.debug.parser or self.log_unknown_fields:
                     log.info("Error processing livedata group '%s': %s", group, e)
+        # (2.0.0 to 2.3.1 skipped ch_ec, so a WH52
+        # gave no readings at all)
+        self.merge_ch_ec(data)
         return flatten(data) if flatten_data else data
 
     def parse_get_sensors_info(self, response, connected_only=DEFAULT_ONLY_REGISTERED_SENSORS, flatten_data=True):
@@ -8257,6 +8367,41 @@ class EcowittHttpParser:
         '5', 'voltage': '3.22', 'air': '3735 mm', 'depth': '--.-'}, ...]."""
         return self._channels(response, (('air', 'group_depth', 'convert'), ('depth', 'group_depth', 'convert')),
                               voltage=True)
+
+    # the EC a WH52 gives when it can't measure it (out of the soil)
+    EC_NO_READING = 4095
+
+    def process_ch_ec_array(self, response):
+        """ch_ec (WH52 soil moisture, temperature and EC): [{'channel': '1',
+        'name': '', 'battery': '5', 'voltage': '1.60', 'humidity': '23%',
+        'temp': '11.2', 'unit': 'C', 'ec': '160'}, ...]. The moisture and
+        voltage are moved to ch_soil by parse_get_livedata_info(): a WH52 is on
+        the gateway's WH51 channels, and is reported as a WH51 is. An EC of
+        EC_NO_READING is None."""
+        result = self._channels(response, (('humidity', 'group_percent', 'int'),
+                                           ('temp', 'group_temperature', 'convert'),
+                                           ('ec', 'group_usiecm', 'raw')), required='humidity', voltage=True)
+        for sensor in result:
+            if sensor.get('ec') is not None:
+                sensor['ec'] = None if int(sensor['ec']) == self.EC_NO_READING else int(sensor['ec'])
+        return result
+
+    @staticmethod
+    def merge_ch_ec(data):
+        """A WH52's moisture and battery voltage (ch_ec) in ch_soil, on its
+        channel, so that soilMoistN, wh51_chN_volt, [[sensor_map]] and the rest
+        treat it as a WH51 (the gateway's sensor list calls it one). ch_ec keeps
+        its temperature and EC."""
+        ec = data.get('ch_ec')
+        if not isinstance(ec, list):
+            return
+        soil = data.setdefault('ch_soil', [])
+        taken = {sensor.get('channel') for sensor in soil}
+        for sensor in ec:
+            moved = {k: sensor.pop(k) for k in ('humidity', 'voltage') if k in sensor}
+            if sensor['channel'] not in taken:
+                soil.append({'channel': sensor['channel'], 'name': sensor.get('name'), **moved})
+        soil.sort(key=lambda sensor: sensor['channel'])
 
     def process_ch_soil_array(self, response):
         """ch_soil (WH51): [{'channel': '1', 'name': 'Trough', 'battery': '5',
@@ -10050,6 +10195,12 @@ def define_units():
     """
 
     # create group for depth
+    # soil EC (WH52): one unit in every unit system
+    for _system in (weewx.units.USUnits, weewx.units.MetricUnits, weewx.units.MetricWXUnits):
+        _system.setdefault('group_usiecm', 'micro_siemens_per_centimeter')
+    weewx.units.default_unit_format_dict.setdefault('micro_siemens_per_centimeter', '%.0f')
+    weewx.units.default_unit_label_dict.setdefault('micro_siemens_per_centimeter', ' µS/cm')
+
     weewx.units.USUnits['group_depth'] = 'foot2'
     weewx.units.MetricUnits['group_depth'] = 'mm2'
     weewx.units.MetricWXUnits['group_depth'] = 'mm2'

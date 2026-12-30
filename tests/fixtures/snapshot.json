@@ -1,11 +1,11 @@
 {
 "cli": {
 "--active-map": {
-"digest": "917a5f10dc3f8668",
+"digest": "46feb2c15f1e0357",
 "lines": 122
 },
 "--active-map --no-sensor-map": {
-"digest": "917a5f10dc3f8668",
+"digest": "46feb2c15f1e0357",
 "lines": 122
 },
 "--active-map [down]": {
@@ -21,20 +21,20 @@
 "lines": 9
 },
 "--default-map": {
-"digest": "c3df40dbcf9166db",
-"lines": 375
+"digest": "56f7a01fe086a0d0",
+"lines": 407
 },
 "--default-map [down]": {
-"digest": "c3df40dbcf9166db",
-"lines": 375
+"digest": "56f7a01fe086a0d0",
+"lines": 407
 },
 "--default-map [null]": {
-"digest": "c3df40dbcf9166db",
-"lines": 375
+"digest": "56f7a01fe086a0d0",
+"lines": 407
 },
 "--default-map [sparse]": {
-"digest": "c3df40dbcf9166db",
-"lines": 375
+"digest": "56f7a01fe086a0d0",
+"lines": 407
 },
 "--driver-map": {
 "digest": "2f8aa7319e4ac001",
@@ -313,20 +313,20 @@
 "lines": 4
 },
 "--service-map": {
-"digest": "e36e430650868ac1",
-"lines": 377
+"digest": "c1d20045c04596d1",
+"lines": 409
 },
 "--service-map [down]": {
-"digest": "e36e430650868ac1",
-"lines": 377
+"digest": "c1d20045c04596d1",
+"lines": 409
 },
 "--service-map [null]": {
-"digest": "e36e430650868ac1",
-"lines": 377
+"digest": "c1d20045c04596d1",
+"lines": 409
 },
 "--service-map [sparse]": {
-"digest": "e36e430650868ac1",
-"lines": 377
+"digest": "c1d20045c04596d1",
+"lines": 409
 },
 "--sources": {
 "digest": "c48af96505dae87d",
@@ -365,19 +365,19 @@
 "lines": 5
 },
 "--version": {
-"digest": "cea2baa2be32e112",
+"digest": "e624d2c2e1902564",
 "lines": 1
 },
 "--version [down]": {
-"digest": "cea2baa2be32e112",
+"digest": "e624d2c2e1902564",
 "lines": 1
 },
 "--version [null]": {
-"digest": "cea2baa2be32e112",
+"digest": "e624d2c2e1902564",
 "lines": 1
 },
 "--version [sparse]": {
-"digest": "cea2baa2be32e112",
+"digest": "e624d2c2e1902564",
 "lines": 1
 },
 "--weewx-fields": {
